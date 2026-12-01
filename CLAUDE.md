@@ -1,7 +1,33 @@
 # CLAUDE.md — Ship's Log conventions
 
-Project rules and conventions. Grown as we build. See the design spec at
-`docs/superpowers/specs/2026-06-14-ship-log-design.md`.
+Project rules and conventions. Grown as we build. The original design spec is
+`docs/superpowers/specs/2026-06-14-ship-log-design.md` (the `superpowers/` folder
+name is historical; the plugin it came from is no longer used, see "How work is
+done" below).
+
+## The kit: check and tidy
+
+- **`npm run check`** is the one check command: `npm run typecheck && npm test &&
+  npm run build:ui`. It exits non-zero on the first failure. CI runs exactly this
+  on every pull request and on `main` (`.github/workflows/ci.yml`); run it before
+  calling any change done.
+- **`npm run tidy`** (`scripts/tidy.sh`) removes every container, network and
+  volume this project starts on a dev machine: the compose projects `sailing`,
+  `ship-log`, `shiplog` and `shiplog-*`, plus helpers labelled
+  `ship-log.tidy=true`. It leaves images and other projects alone. It refuses to
+  run where a `pangolin` network exists (a tunnel box, whose `ship-log` users
+  volume must never be deleted) unless `SHIPLOG_TIDY_FORCE=1`. Run it when a
+  session ends.
+
+## How work is done
+
+- Size the process to the change: small and clear, just do it; medium, agree the
+  approach first; multi-session or hard to undo, a short spec and a lean plan in
+  `docs/`. No plugin, no fixed brainstorm/spec/plan/subagent sequence.
+- Tests are written with the code, as a safety net; strict test-first is not
+  required. Every change ends with `npm run check` green.
+- `.superpowers/sdd/` holds old ledgers from earlier builds; nothing writes there
+  now.
 
 ## Doc-upkeep rule (required)
 
@@ -15,7 +41,7 @@ of finishing any change, before claiming it done.
   Vitest projects: `server` (data + server suites, node env) and `ui` (the SPA
   suite, jsdom env). `npm run typecheck` checks BOTH the server (`tsconfig.json`,
   which excludes `src/ui`) and the UI (`tsconfig.ui.json`).
-- TDD: write the failing test first, then the minimal implementation.
+- Write tests with the code; keep the suite green (`npm run check`).
 - `src/data/` is the headless data layer; one responsibility per file; the server
   imports only from `src/data/index.ts`.
 - Data layer modules: `record`, `schema`, `monetary`, `dataset`, `links`,
@@ -226,7 +252,7 @@ same change.
   bundler resolution); the server `tsconfig.json` excludes `src/ui`. `npm test`
   runs the UI suite as a second Vitest **project** (jsdom + Testing Library +
   `@testing-library/jest-dom`, setup in `src/ui/test/setup.ts`) without touching
-  the node server/data project. UI tests are `src/ui/**/*.test.tsx`, TDD as usual.
+  the node server/data project. UI tests are `src/ui/**/*.test.tsx`.
 
 ### SPA foundation (P1d / F2)
 

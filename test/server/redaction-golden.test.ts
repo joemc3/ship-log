@@ -26,7 +26,9 @@ describe('cost-redaction golden test', () => {
   it('no monetary key appears in any crew response, and costs are 403', async () => {
     const { app } = await buildTestApp();
     const agent = request.agent(app);
-    await agent.post('/api/login').send({ username: 'crew1', password: 'crewpass123' });
+    const login = await agent.post('/api/login').send({ username: 'crew1', password: 'crewpass123' });
+    // Assert the login itself, so a failure here names the login and not the first read.
+    expect(login.status, `crew login: ${JSON.stringify(login.body)}`).toBe(200);
 
     for (const ep of CREW_ENDPOINTS) {
       const res = await agent.get(ep);

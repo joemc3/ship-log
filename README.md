@@ -340,7 +340,9 @@ For UI work, run `npm run dev` and `npm run dev:ui` together — the SPA develop
 against the real server in demo mode. `npm run build:ui` produces the production
 bundle the server serves itself.
 
-Conventions (TDD, the layout rules, and the cost-redaction invariant) live in
+Run `npm run check` (type check, tests, SPA build) before you call a change done,
+and `npm run tidy` to remove any local containers, networks and volumes this
+project started. Conventions (the layout rules and the cost-redaction invariant) live in
 [`CLAUDE.md`](CLAUDE.md); the design and rationale are in
 [`docs/superpowers/specs/`](docs/superpowers/specs/).
 
