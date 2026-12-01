@@ -69,8 +69,9 @@ describe('deploy/compose.yml (the box file)', () => {
 
   it('carries no secret value in .env.example', () => {
     for (const line of envExample.split('\n').filter((l) => /^[A-Z_]+=/.test(l))) {
-      const [key, ...rest] = line.split('=');
-      const value = rest.join('=');
+      const eq = line.indexOf('=');
+      const key = line.slice(0, eq);
+      const value = line.slice(eq + 1);
       if (/(SECRET|PASSWORD|TOKEN|API_KEY)$/.test(key)) {
         expect(value, `${key} must be blank in the example`).toBe('');
       }
