@@ -1,5 +1,7 @@
 # Ship's Log — a reusable, git-backed boat management hub — Design
 
+> **Superseded (2026-12-01):** deployment now runs a published image with deploy/compose.yml; see docs/DEPLOY-CHECKLIST.md.
+
 **Date:** 2026-06-14 (revised 2026-06-15 — auth model: app-level sessions + roles, replacing Pangolin SSO; added docs/conventions deliverables)
 **Status:** Approved (design phase)
 **Author:** Joe McCormick (with Claude)

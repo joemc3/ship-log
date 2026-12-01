@@ -4,6 +4,11 @@ Step-by-step for running Ship's Log for your own boat, written to assume **nothi
 The app is built and tested; this is the operator work only you can do — your repo,
 your credential, your server.
 
+> **Already running a box?** The two existing boxes (valkyrie.2524.info and
+> ship-log.2524.cloud) move to the pulled-image setup with
+> [`CUTOVER-RUNBOOK.md`](CUTOVER-RUNBOOK.md). The registry first-run steps are there
+> too. The rest of this page is for a new box.
+
 > **Just want to look first?** You need none of this to try it. On any machine:
 > `npm install && npm run build:ui && npm start`, then open <http://localhost:8080>
 > — it runs in **demo mode** over a sample boat, no setup, no login.
@@ -17,7 +22,7 @@ that makes everything else click:
 
 | | What it is | Public? | Who writes to it |
 |---|---|---|---|
-| **The app repo** (`ship-log`) | the application **code** — generic, no boat data | public is fine | you, only to update the app (`git pull`) |
+| **The app repo** (`ship-log`) | the application **code** — generic, no boat data | public is fine | you, only to change the app's code |
 | **Your data repo** (e.g. `valkyrie-log`) | **your boat's data** — `boat.yaml`, trips, maintenance, photos | **private** | the running app **and** Claude Cowork, over git |
 
 **Everything syncs through your private data repo. The public app repo is never in
@@ -25,8 +30,8 @@ the sync loop — your boat data never goes there.**
 
 ```
    app repo (public, CODE only)        your data repo (PRIVATE, your boat's DATA)
-        │  clone / pull                        ▲   ▲
-        ▼  (install + update only)       clone │   │ push
+        │  built by GitHub Actions             ▲   ▲
+        ▼  → ghcr.io image               clone │   │ push
    ┌────────────────┐                          │   │
    │ the running app │── clone · pull · push ───┘   │
    │  (your server)  │                              │
@@ -41,18 +46,21 @@ So the setup is always: **(1)** get the app running, pointed at **(2)** a privat
 data repo you create. Cowork later clones that same private data repo to help you
 finish entries. That's the whole model.
 
-> **Do I fork the app repo?** No need. To *run* it you only **clone** it. Fork only
-> if you want your own copy of the *code* to modify. (You, as the repo's owner,
-> obviously skip that.) The repo everyone **must create** is the **data** repo.
+> **Do I fork the app repo?** No need. To *run* it you only **pull the published
+> image** and download one compose file. You still clone the app repo once in Part 1,
+> but only to copy `data-template/`. Fork only if you want your own copy of the
+> *code* to modify. The repo everyone **must create** is the **data** repo.
 
 ## What you'll need
 
 - A machine to run the app on (your laptop to start, or a server/VPS). It needs
-  **Docker** (recommended) or **Node 20+**.
+  **Docker with Compose v2** (recommended) or **Node 20+**. The box needs to reach
+  `ghcr.io` to pull the image. It does not build anything and needs no copy of the
+  app's code.
 - A **GitHub account** for the private data repo (`gh` CLI or the web UI).
 - For a real (non-localhost) deployment: a **domain/subdomain** and a way to serve it
   over **HTTPS** — any reverse proxy (Caddy, nginx, Traefik, Cloudflare Tunnel), or
-  the included **Pangolin** tunnel. HTTPS is required because the login cookie is
+  a **Pangolin** tunnel. HTTPS is required because the login cookie is
   `Secure`.
 
 ---
@@ -106,17 +114,20 @@ clone, pull, and push). Pick **one** mode.
 
 **A) SSH deploy key (recommended):**
 ```bash
-cd ~/ship-log
-ssh-keygen -t ed25519 -f ./deploy_key -N ''   # makes deploy_key (private) + deploy_key.pub
+mkdir -p ~/ship-log-box/secrets && cd ~/ship-log-box     # the box directory (Part 3 uses it)
+ssh-keygen -t ed25519 -f secrets/data_deploy_key -N ''   # private key + secrets/data_deploy_key.pub
+chmod 600 secrets/data_deploy_key
 ```
 On GitHub: **valkyrie-log → Settings → Deploy keys → Add deploy key** → paste
-`deploy_key.pub` → **check "Allow write access"** → Add. Use the **SSH**
-`DATA_REPO_URL`.
+`secrets/data_deploy_key.pub` → **check "Allow write access"** → Add. Use the **SSH**
+`DATA_REPO_URL`. You should see the key listed under Deploy keys with "Read/write".
+(Making the key on your laptop? Copy `secrets/data_deploy_key` to the same path on
+the box later.)
 
 **B) Fine-grained PAT (simplest with plain Docker):** create a token scoped to *only*
 `valkyrie-log` with **Contents: read and write**. Use the **HTTPS** `DATA_REPO_URL`
-and supply the token as `DATA_REPO_TOKEN`. (No file to mount — handy for Option A
-below.)
+and save it as a file: `printf '%s' 'github_pat_xxx' > secrets/data_repo_token`
+(Part 3 points `DATA_REPO_TOKEN_FILE` at it).
 
 ---
 
@@ -127,110 +138,141 @@ All options need the same inputs from Parts 1–2: `DATA_REPO_URL`, a credential
 first account). On first boot the app clones your data repo, bootstraps the owner,
 and starts syncing.
 
-## Option A — Docker behind your own reverse proxy (the common case)
+## Options A and B — Docker, from the published image (one way, two front doors)
 
-The base `docker-compose.yml` publishes the app on host port **8080**; you put any
-HTTPS reverse proxy in front. Easiest with a PAT (Part 2B).
+Both options run the same box: one compose file, one `.env`, one `secrets/` folder,
+and the image `ghcr.io/joemc3/ship-log`. GitHub Actions builds the image; nothing is
+built on your box. The only difference is how traffic reaches it:
 
-1. In the app repo, create a `.env` next to the compose file:
-   ```bash
-   SESSION_SECRET=$(openssl rand -hex 32)      # or paste a fixed value; keep it stable + secret
-   OWNER_USERNAME=joe
-   OWNER_PASSWORD=choose-a-strong-password
-   DATA_REPO_URL=https://github.com/joemc3/valkyrie-log.git
-   DATA_REPO_TOKEN=github_pat_xxx              # the fine-grained PAT from Part 2B
-   COOKIE_SECURE=true                          # you ARE serving via HTTPS (see step 3)
-   TRUST_PROXY=1                               # one reverse proxy/tunnel in front (see note below)
-   # PULL_INTERVAL=300                          # optional; sync every N seconds (default 300)
-   ```
-   (Using an SSH key instead? Mount it and set `DATA_SSH_KEY_PATH` to the mounted
-   path via a small compose override — the PAT path avoids that.)
+- **A — behind your own reverse proxy** (Caddy, nginx, Traefik on the same host).
+- **B — behind a Pangolin tunnel**, with no host ports published (the reference
+  deployment).
 
-   > **`TRUST_PROXY`:** anything that sits in front of the app — Caddy, nginx,
-   > Cloudflare, a Pangolin tunnel — forwards the visitor's address in
-   > `X-Forwarded-For`. Set `TRUST_PROXY=1` so Express believes exactly that one
-   > hop. Leave it unset and every visitor looks like the proxy itself: the login
-   > rate limiter (10 tries per 15 min) becomes one shared bucket, so one person's
-   > wrong passwords lock *everyone* out. Don't set it on a box with nothing in
-   > front — then a client can forge the header and dodge the limit.
-2. Start it:
-   ```bash
-   docker compose up -d --build       # serves on http://<host>:8080
-   docker compose logs -f shiplog     # watch for "Bootstrapped owner" + "Sync scheduler running"
-   ```
-3. **Put HTTPS in front.** Point your reverse proxy's hostname at `http://<host>:8080`.
-   For example, Caddy is two lines:
-   ```
-   boat.yourdomain.com {
-       reverse_proxy localhost:8080
-   }
-   ```
-   (nginx/Traefik/Cloudflare Tunnel work the same — terminate TLS, proxy to `:8080`.)
-   Then point that hostname's DNS at your server. Keep `COOKIE_SECURE=true`.
+**1. Make the box directory and download the two files.** Pick a tag: a release such
+as `v1.2.3`, or `main`.
+```bash
+mkdir -p ~/ship-log-box/secrets && cd ~/ship-log-box     # same folder as Part 2A
+curl -fsSLO https://raw.githubusercontent.com/joemc3/ship-log/main/deploy/compose.yml
+curl -fsSL https://raw.githubusercontent.com/joemc3/ship-log/main/deploy/.env.example -o .env
+```
+You should see `compose.yml` and `.env` when you run `ls -a`. Don't edit
+`compose.yml`; everything that differs between boxes lives in `.env`.
 
-> If you genuinely must run plain HTTP (e.g. a LAN-only box with no TLS), set
-> `COOKIE_SECURE=false` — but don't expose that to the internet.
+**2. Fill in `.env`.** Open it in your editor. Each setting is explained in the file.
+The ones you must set:
 
-## Option B — Docker behind a Pangolin tunnel, no exposed ports (the reference deployment)
+| Setting | Value |
+|---|---|
+| `COMPOSE_PROJECT_NAME` | a short name, e.g. `ship-log`. It names the volumes (`<name>_shiplog-users`, `<name>_shiplog-data`). |
+| `SHIPLOG_CONTAINER_NAME` | the container's name, e.g. `ship-log-shiplog-1`. The tunnel targets this. |
+| `SHIPLOG_TAG` | the build to run: a release (`1.2.3`), `sha-<7>`, or `main`. Pin one on a box your crew relies on. |
+| `DATA_REPO_URL` / `DATA_DIR` | your data repo's clone URL and `/app/data`. |
+| `OWNER_USERNAME` | your first account's name. |
+| `COOKIE_SECURE` | `true` (you serve over HTTPS). |
+| `TRUST_PROXY` | `1` (one tunnel or reverse proxy in front). |
 
-This is the locked-down shape: **no host ports are published at all**; the only
-ingress is your existing Pangolin/Gerbil tunnel. Use this if you already run the
-Pangolin stack (the way the DA-RAG deployment does). It layers
-`docker-compose.vps.yml` over the base.
+> **`TRUST_PROXY`:** anything in front of the app — Caddy, nginx, Cloudflare, a
+> Pangolin tunnel — forwards the visitor's address in `X-Forwarded-For`. `1` makes
+> the app believe exactly that one hop. Leave it blank and every visitor looks like
+> the proxy: the login rate limiter (10 tries per 15 min) becomes one shared bucket,
+> so one person's wrong passwords lock *everyone* out. Leave it blank on a box with
+> nothing in front, or a client can forge the header and dodge the limit.
 
-**Prereqs:** your VPS already runs Docker + the Pangolin/Gerbil/Traefik stack, and
-that stack's docker network already exists.
+**3. Make the secrets.** Each is a file in `secrets/`; the container sees it at
+`/run/secrets/<name>`. The `.env` already points at these names.
+```bash
+openssl rand -hex 32          > secrets/session_secret    # signs login cookies; keep it stable
+printf '%s' 'a-strong-password' > secrets/owner_password   # first owner's password
+# secrets/data_deploy_key is the private key from Part 2A (SSH mode).
+# PAT mode instead: secrets/data_repo_token, and set DATA_REPO_TOKEN_FILE=/run/secrets/data_repo_token
+chmod 600 secrets/*
+sudo chown 1000 secrets/*     # the image runs as uid 1000 ("node"); it must be able to read them
+ls -ln secrets                # check
+```
+You should see each file owned by `1000` with mode `-rw-------`. An SSH key that is
+not mode 600 is refused by ssh. (If you can't `chown`, `chmod 644` the files other
+than the SSH key; keep the key at 600 and owned by 1000.)
 
-1. **Find your tunnel's docker network.** The override expects an **external** network
-   literally named `pangolin`. Confirm yours:
-   ```bash
-   docker network ls                        # find the one your Pangolin/Traefik stack uses
-   docker network inspect <that-network>    # confirm it exists and is the tunnel's
-   ```
-   If it isn't named `pangolin`, edit `docker-compose.vps.yml` and change the network
-   name in **both** the `services.shiplog.networks:` block and the top-level
-   `networks:` block to match.
-2. **Create the secrets** the override reads (in `~/ship-log/secrets/`):
-   ```bash
-   cd ~/ship-log && mkdir -p secrets
-   openssl rand -hex 32            > secrets/session_secret    # SESSION_SECRET
-   printf 'a-strong-password'      > secrets/owner_password     # OWNER_PASSWORD
-   cp ./deploy_key                   secrets/data_deploy_key     # SSH mode (Part 2A): the PRIVATE key
-   chmod 600 secrets/*
-   ```
-3. **Set the non-secret env** in `~/ship-log/.env`:
-   ```bash
-   OWNER_USERNAME=joe
-   DATA_REPO_URL=git@github.com:joemc3/valkyrie-log.git    # SSH form (matches the deploy key)
-   DATA_DIR=/app/data
-   COOKIE_SECURE=true
-   ```
-   (`SESSION_SECRET` + `OWNER_PASSWORD` come from the secret files; don't put them
-   here. `TRUST_PROXY=1` is already set by `docker-compose.vps.yml`, since the
-   Pangolin tunnel is exactly one hop.)
-4. **Bring it up:**
-   ```bash
-   docker compose -f docker-compose.yml -f docker-compose.vps.yml config   # sanity-check the merge
-   docker compose -f docker-compose.yml -f docker-compose.vps.yml up -d --build
-   docker compose logs -f shiplog
-   ```
-5. **Create the Pangolin resource** pointing at the container **by name** — same as
-   your other tunneled services, using these values:
+**4. Pull and start it.**
+```bash
+docker compose pull && docker compose up -d
+docker compose logs -f shiplog
+```
+You should see `Bootstrapped owner` and `Sync scheduler running`, and
+`docker compose ps` should show the container `healthy` after a minute.
 
-   | Pangolin setting | Value | Source |
-   |---|---|---|
-   | Public hostname | e.g. `boat.yourdomain.com` | you choose; point its DNS at Pangolin |
-   | Target host | `ship-log-shiplog-1` (the container name) | `docker ps` shows it: `<compose dir>-shiplog-1`. The service alias `shiplog` also resolves |
-   | Target port | `8080` | the app's internal HTTP port |
-   | Target scheme | `http` (not https) | the app does plain HTTP; Pangolin/Traefik terminates TLS |
-   | SSO / auth | **off** | the app gates itself |
+### A — behind your own reverse proxy
+
+In `.env` set `COMPOSE_PROFILES=publish`. Then `docker compose up -d` again. This
+starts a small forwarder that publishes `PUBLISH_ADDR:PUBLISH_PORT` (default
+`127.0.0.1:8080`) to the app. Keep `127.0.0.1` when the proxy runs on the same host;
+`0.0.0.0` opens it to the network. You should see `curl -s http://127.0.0.1:8080/api/me`
+return JSON.
+
+Put HTTPS in front. Point your proxy's hostname at that address. Caddy is two lines:
+```
+boat.yourdomain.com {
+    reverse_proxy localhost:8080
+}
+```
+(nginx/Traefik/Cloudflare Tunnel work the same — terminate TLS, proxy to the port.)
+Point the hostname's DNS at your server. Keep `COOKIE_SECURE=true` and `TRUST_PROXY=1`.
+You should see the login page at `https://boat.yourdomain.com`.
+
+> If you genuinely must run plain HTTP (a LAN-only box with no TLS), set
+> `COOKIE_SECURE=false` and `TRUST_PROXY=` (blank) — but don't expose that to the
+> internet.
+
+### B — behind a Pangolin tunnel, no exposed ports
+
+Leave `COMPOSE_PROFILES` blank: **no host ports are published at all**; the only
+ingress is your Pangolin/Gerbil tunnel.
+
+**Prereq:** the box already runs Docker and the Pangolin stack, and the stack's
+Docker network exists. `compose.yml` joins it as an **external** network named by
+`EDGE_NETWORK` in `.env` (default `pangolin`).
+```bash
+docker network ls                       # find the one your Pangolin/Traefik stack uses
+```
+You should see that network listed. If it isn't named `pangolin`, set `EDGE_NETWORK`
+to its name in `.env`. (No tunnel? Set `EDGE_EXTERNAL=false` and compose creates the
+network.)
+
+Then create the Pangolin resource pointing at the container **by name** — same as
+your other tunneled services:
+
+| Pangolin setting | Value | Source |
+|---|---|---|
+| Public hostname | e.g. `boat.yourdomain.com` | you choose; point its DNS at Pangolin |
+| Target host | the `SHIPLOG_CONTAINER_NAME` from `.env`, e.g. `ship-log-shiplog-1` | `docker ps` shows it. The service alias `shiplog` also resolves. Never use an IP: a pinned address can be taken after a reboot and the app then stays down. |
+| Target port | `8080` | the app's internal HTTP port |
+| Target scheme | `http` (not https) | the app does plain HTTP; Pangolin/Traefik terminates TLS |
+| SSO / auth | **off** | the app gates itself |
+
+You should see the login page at your public hostname.
 
 > **About the ports.** The app only ever listens on **8080, plain HTTP, inside the
-> Docker network** — it never uses port 80 and never does TLS itself. Your
-> Pangolin/Traefik front end owns public `:443`/`:80` + the certificate and forwards
-> to `8080`. That's why this option publishes **no** host ports.
+> Docker network** — it never uses port 80 and never does TLS itself. Your front end
+> owns public `:443`/`:80` + the certificate and forwards to `8080`.
+
+### Just the demo?
+
+Set `DATA_REPO_URL=` and `DATA_DIR=` (both blank). The app serves the bundled sample
+boat, read-only, with no login, no sync and no secrets. `SESSION_SECRET_FILE` and the
+other secret lines can be blank. Use `COMPOSE_PROJECT_NAME=shiplog-demo` and
+`SHIPLOG_CONTAINER_NAME=shiplog-demo`.
+
+### No registry access?
+
+Build the image yourself from a clone of the app repo, then tell the box to use it:
+```bash
+docker build -t ghcr.io/joemc3/ship-log:local .      # in the app repo
+# in the box's .env:  SHIPLOG_TAG=local   SHIPLOG_PULL_POLICY=never
+```
 
 ## Option C — Without Docker (advanced)
+
+Skip this unless you have a reason; Options A and B are the supported way.
 
 ```bash
 cd ~/ship-log
@@ -243,7 +285,7 @@ COOKIE_SECURE=true PORT=8080 \
   npm start
 ```
 Run it under a process manager (systemd, pm2) and put an HTTPS reverse proxy in front
-of `:8080`, exactly like Option A step 3. `git` must be installed (the app shells out
+of `:8080`, as in Option A. `git` must be installed (the app shells out
 to it).
 
 ---
@@ -255,12 +297,30 @@ Then: **Account** → change the bootstrap password; **Admin** → add your crew
 users (crew see everything except costs).
 
 **Back up the users store.** `users.json` (accounts + hashed passwords) lives in the
-`shiplog-users` Docker volume (or `./var/` without Docker). It's *deployment state* —
+`<COMPOSE_PROJECT_NAME>_shiplog-users` Docker volume (or `./var/` without Docker). It's *deployment state* —
 never in git, and the one thing your data repo can't regenerate. Snapshot it:
 ```bash
 docker run --rm -v ship-log_shiplog-users:/v -v "$PWD":/out alpine \
-  cp /v/users.json /out/users.backup.json     # volume name = <compose-project>_shiplog-users
+  cp /v/users.json /out/users.backup.json     # volume = <COMPOSE_PROJECT_NAME>_shiplog-users
 ```
+You should see `users.backup.json` in the current folder.
+
+# Updating
+
+The box never builds; it pulls a published image.
+```bash
+cd ~/ship-log-box
+# pinned tag: edit SHIPLOG_TAG in .env to the new release (e.g. 1.3.0), then
+docker compose pull && docker compose up -d
+# following a tag such as main: just run the same two commands
+```
+You should see the container recreated and `healthy`, and the version you expect in
+the app. **Back up the users store first** (above) for anything bigger than a patch.
+
+**Rollback** is the previous tag: set `SHIPLOG_TAG` back to it and run
+`docker compose up -d`. Volumes are untouched either way. If a release changes
+`deploy/compose.yml`, download that release's copy again (step 1 of Part 3) and
+check `.env.example` for new settings.
 
 # Part 5 — Use Claude Cowork on your data repo
 
@@ -285,15 +345,17 @@ cd valkyrie-log                                     # AGENTS.md/SCHEMA.md/the sk
 
 | Thing | Value |
 |---|---|
-| Docker image | `ship-log:latest` |
+| Docker image | `ghcr.io/joemc3/ship-log:<tag>` (`main`, `sha-<7>`, `1.2.3`, `latest`) |
+| Compose file | `deploy/compose.yml` (downloaded to the box; one file for every box) |
 | Compose service / network alias | `shiplog` |
-| Container name | `<project>-shiplog-1` (project = the compose dir, e.g. `ship-log`) |
-| App port (internal HTTP) | `8080` — base compose publishes it; the VPS override publishes nothing |
-| Pangolin target (Option B) | `http://<project>-shiplog-1:8080` (e.g. `http://ship-log-shiplog-1:8080`) — by name, never by IP |
-| External network (Option B) | `pangolin` (must already exist; rename in `docker-compose.vps.yml` if yours differs) |
-| Data volume | `shiplog-data` → `/app/data` (the data-repo clone) |
-| Users volume (back up) | `shiplog-users` → `/app/var` (`users.json`) |
-| Required env | `DATA_REPO_URL`, a credential (`DATA_SSH_KEY_PATH` or `DATA_REPO_TOKEN`), `SESSION_SECRET`, `OWNER_USERNAME`, `OWNER_PASSWORD` |
+| Container name | `SHIPLOG_CONTAINER_NAME` in `.env` |
+| App port (internal HTTP) | `8080` — nothing is published unless `COMPOSE_PROFILES=publish` |
+| Pangolin target (Option B) | `http://<SHIPLOG_CONTAINER_NAME>:8080` — by name, never by IP |
+| External network (Option B) | `EDGE_NETWORK` (default `pangolin`; must already exist, or `EDGE_EXTERNAL=false`) |
+| Data volume | `<COMPOSE_PROJECT_NAME>_shiplog-data` → `/app/data` (the data-repo clone) |
+| Users volume (back up) | `<COMPOSE_PROJECT_NAME>_shiplog-users` → `/app/var` (`users.json`) |
+| Secrets | files in `./secrets` → `/run/secrets` (readable by uid 1000; SSH key mode 600) |
+| Required settings | `DATA_REPO_URL`, a credential (`DATA_SSH_KEY_PATH` or `DATA_REPO_TOKEN_FILE`), `SESSION_SECRET_FILE`, `OWNER_USERNAME`, `OWNER_PASSWORD_FILE` |
 
 ## By-design notes
 
@@ -303,8 +365,9 @@ cd valkyrie-log                                     # AGENTS.md/SCHEMA.md/the sk
 - Cost data is owner-only and redacted **server-side** — it never reaches a crew/guest
   browser. The **app** enforces this, which is why Pangolin (Option B) runs with SSO
   **off**: the app is its own gate.
-- `docker build` needs Docker Hub access for the base images — build where there's
-  egress (your server, or any machine).
+- Only CI builds the image (GitHub Actions, on `main` and `v*` tags). A box needs
+  `ghcr.io` access to pull it, not Docker Hub or a build toolchain. Without registry
+  access, build locally and use `SHIPLOG_TAG=local` with `SHIPLOG_PULL_POLICY=never`.
 
 ## Known non-blocking follow-ups (optional polish)
 

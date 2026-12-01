@@ -223,7 +223,7 @@ same change.
   `OWNER_PASSWORD`, and `DATA_REPO_TOKEN` each also accept a `<NAME>_FILE` form
   (the file contents, trailing newline trimmed, become the value); the inline var
   wins when both are set and a missing `_FILE` path is a loud boot error. This is
-  how `docker-compose.vps.yml` feeds Docker secrets in. When you add a new
+  how `deploy/compose.yml` feeds secret files (mounted at `/run/secrets`) in. When you add a new
   secret-bearing env var, add it to `SECRET_FILE_VARS` so the secret-file form
   works. Tested in `config.test.ts`.
 
@@ -550,15 +550,28 @@ same change.
   `schema.ts`, `derive.ts`, `SCHEMA.md` (`data-template/` canonical → `cp` to
   `demo/`), and this section together.
 
-## Docker & VPS deployment (P2)
+## Docker & deployment (P2)
 
-- Five artifacts (`Dockerfile`, `.dockerignore`, `docker-compose.yml`,
-  `docker-compose.vps.yml`, `docker-compose.demo.yml`) package the app for the
-  Pangolin-tunnel VPS, mirroring
-  the DA-RAG pattern. **The runtime layout under `/app` is load-bearing:** the
-  entry resolves the repo root as `../..` from `src/server`, so `demo/` and
-  `dist/ui` MUST sit at `/app/demo` and `/app/dist/ui`. Preserve that if you change
-  the image layout.
+- **The image is built only by `.github/workflows/image.yml`** (GitHub Actions)
+  and published to `ghcr.io/joemc3/ship-log` on `main` and `v*` tags (tags `main`,
+  `sha-<7>`, `1.2.3`/`1.2` from a v-tag, `latest` = newest release; PRs build only).
+  `.github/workflows/ci.yml` runs `npm run check` on PRs and `main`. Nothing is
+  built on a box. A forker with no registry builds locally:
+  `docker build -t ghcr.io/joemc3/ship-log:local .` with `SHIPLOG_TAG=local` and
+  `SHIPLOG_PULL_POLICY=never`.
+- **A box runs from ONE tracked file, `deploy/compose.yml`**, plus a `.env`
+  (documented by `deploy/.env.example`) and a `secrets/` dir. It names an `image`
+  and has no `build`; the box has no git checkout. Download it at a tag with
+  `curl -fsSLO https://raw.githubusercontent.com/joemc3/ship-log/<tag-or-main>/deploy/compose.yml`.
+  The old `docker-compose.yml`, `docker-compose.vps.yml` and
+  `docker-compose.demo.yml` are gone. `test/deploy/deploy-files.test.ts` guards
+  the deploy files: no `build`, no `ipv4_address`, SHA-pinned actions, every
+  variable `compose.yml` reads is documented in `.env.example`, and the inline
+  secret forms stay value-less (a blank inline `SESSION_SECRET` fails the app's
+  boot check, so compose must omit it unless `.env` sets it).
+- **The runtime layout under `/app` is load-bearing:** the entry resolves the
+  repo root as `../..` from `src/server`, so `demo/` and `dist/ui` MUST sit at
+  `/app/demo` and `/app/dist/ui`. Preserve that if you change the image layout.
 - **Multi-stage Dockerfile:** stage 1 (`node:20-bookworm`) `npm ci` + `npm run
   build:ui`; stage 2 (`node:20-bookworm-slim`) ships **prod deps only** plus a
   **globally-installed pinned `tsx`** (the server runs TS directly — there is no
@@ -569,47 +582,51 @@ same change.
   `@node-rs/argon2`) get **linux** binaries because every install runs in-image;
   `.dockerignore` excludes the host `node_modules` so darwin binaries never leak
   in. Boots with **no network** and runs as the unprivileged `node` user.
+- **`/app/data` is created and chowned to `node` in the image.** A fresh named
+  volume copies the ownership of the image directory it mounts over; without this
+  the volume is root-owned and the `node` user cannot clone into it.
 - **Two named volumes, never merged:** `shiplog-users` at `/app/var` (the
   hashed-credential users store, `USERS_PATH`, never in git) and `shiplog-data` at
-  `/app/data` (the git working clone, `DATA_DIR`). The base compose publishes
-  `8080:8080` for local dev and wires the sync env (`DATA_REPO_URL`, `DATA_DIR`,
-  `PULL_INTERVAL`, `DATA_SSH_KEY_PATH`/`DATA_REPO_TOKEN`). Unset
-  `DATA_REPO_URL`/`DATA_DIR` ⇒ demo mode (sync disabled).
-- **`docker-compose.vps.yml` override:** `ports: !reset []` (publish nothing —
-  ingress is the Pangolin tunnel only), attach to the **external `pangolin`**
-  network (**no static IP** — see the next bullet), and source `SESSION_SECRET` + owner-bootstrap
-  password + the git deploy key as Docker **secrets**. The secret env uses the
-  `*_FILE` indirection (`SESSION_SECRET_FILE`, `OWNER_PASSWORD_FILE` →
-  `/run/secrets/*`), which `config.ts` resolves (see "Hardening & config
-  invariants"); `DATA_SSH_KEY_PATH` points at the mounted deploy key. Validate both files with `docker compose -f docker-compose.yml
-  [-f docker-compose.vps.yml] config`.
+  `/app/data` (the git working clone, `DATA_DIR`). Compose names them
+  `<COMPOSE_PROJECT_NAME>_shiplog-users` / `_shiplog-data`, so a box that keeps its
+  project name keeps its volumes. Demo = `DATA_REPO_URL` and `DATA_DIR` both blank
+  (sample boat, read-only, no secrets).
+- **Secrets are files.** `./secrets` is mounted read-only at `/run/secrets` and
+  the `.env` points the `*_FILE` vars (and `DATA_SSH_KEY_PATH`) at it. Files must
+  be readable by uid 1000 (the image's `node` user); an SSH key must be mode 600.
+  The inline forms (`SESSION_SECRET`, `OWNER_PASSWORD`, `DATA_REPO_TOKEN`,
+  `ASSISTANT_API_KEY`) stay commented out in `.env.example` and value-less in
+  `compose.yml`.
+- **No host port by default.** `COMPOSE_PROFILES=publish` starts a small
+  forwarder service that publishes `PUBLISH_ADDR:PUBLISH_PORT` to the app, for a
+  box with a reverse proxy on the host. A tunnel box leaves it blank.
 - **Never pin an `ipv4_address` on the `pangolin` network, and never target the
   tunnel at an IP.** The Pangolin resource targets the container **by name**
-  (`http://<project>-shiplog-1:8080` or the service alias `http://shiplog:8080`;
-  `http://shiplog-demo:8080` for the demo). A static IP does not reserve its
+  (`SHIPLOG_CONTAINER_NAME`, port 8080, scheme http; the service alias
+  `http://shiplog:8080` also resolves). A static IP does not reserve its
   slot: after a host reboot another container on the shared network can be
   given the address first, the pinned container then fails to start ("Address
   already in use"), and `restart: unless-stopped` does not retry a failed
   start. Both compose files used to pin one (`.7` / `.22`), and that took
   valkyrie.2524.info down on 2026-11-12 until it was started by hand.
-- **`docker-compose.demo.yml` (standalone, the public demo):** runs the app in
-  pure **demo mode** (NO `DATA_DIR`/`DATA_REPO_URL` ⇒ read-only, no auth, sync off,
-  no secrets, no volumes) on the external `pangolin` network, reached by its fixed
-  container name `shiplog-demo`. It is **not** an
-  override of the base file — run it alone (`docker compose -f docker-compose.demo.yml
-  up -d --build`); layering it over `docker-compose.yml` would re-introduce the
-  base's default `DATA_DIR=/app/data` and crash-loop on the missing
-  `SESSION_SECRET`. This is how the demo container (`shiplog-demo`) is built +
-  refreshed; updating the demo is one command after `git pull`.
 - **Behind TLS:** the Pangolin tunnel terminates TLS upstream, so production runs
   with `COOKIE_SECURE=true` — which is also what flips on HSTS + the CSP
   `upgrade-insecure-requests` (see "Hardening & config invariants"). Keep
-  `COOKIE_SECURE=true` in the VPS shape. The same override sets `TRUST_PROXY=1`:
-  the tunnel is exactly one hop, and without it the login limiter treats every
-  visitor as the tunnel's address.
-- **First deploy** (fork app → private `<boat>-log` data repo → deploy key / PAT →
-  secrets → `compose up` → point the tunnel at the container name → log in as
-  owner) is walked through step-by-step in `docs/DEPLOY-CHECKLIST.md`.
+  `COOKIE_SECURE=true` and `TRUST_PROXY=1` in the box `.env` (the tunnel, or one
+  host reverse proxy, is exactly one hop); without `TRUST_PROXY` the login limiter
+  treats every visitor as the proxy's address.
+- **Same-change rule:** when the app reads a new env var, add it to
+  `deploy/compose.yml` and `deploy/.env.example` together (and `README.md`'s
+  tables). The deploy test fails if `compose.yml` reads a variable that
+  `.env.example` does not document.
+- **Updating a box:** change `SHIPLOG_TAG` (or `docker compose pull` for a
+  followed tag), then `docker compose up -d`. Rollback is the previous tag. The
+  two live boxes (valkyrie.2524.info, ship-log.2524.cloud) move over with
+  `docs/CUTOVER-RUNBOOK.md`.
+- **First deploy** (private `<boat>-log` data repo → deploy key / PAT → box dir with
+  `compose.yml`, `.env`, `secrets/` → `docker compose pull && up -d` → point the
+  tunnel at the container name → log in as owner) is walked through
+  step-by-step in `docs/DEPLOY-CHECKLIST.md`.
 
 ## Optional assistant (Purser) layer
 
@@ -688,8 +705,8 @@ same change.
   assistant endpoint.
 
 - **Same-change rule:** when you add an `ASSISTANT_*` config var, update
-  `config.ts` (add to `SECRET_FILE_VARS` if secret-bearing), `docker-compose.yml`
-  (new env line in the Purser block), `README.md` (the config table), and this
+  `config.ts` (add to `SECRET_FILE_VARS` if secret-bearing), `deploy/compose.yml`
+  (new env line in the Purser block), `deploy/.env.example`, `README.md` (the config table), and this
   section together. The `_FILE` indirection pattern for secret-bearing vars is
   described in "Hardening & config invariants" above. Default it with `||`, not
   `??`: the compose `${VAR:-}` passthrough hands the container `""` when `.env`

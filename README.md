@@ -56,8 +56,8 @@ the whole UI, including the owner's Costs page, with no setup or login.
   half-written trip and its photos, researches the fix against the web *and your
   boat's own manuals*, writes the narrative, opens the linked maintenance item, and
   pushes it back. The app picks the change up on its next sync.
-- **Self-hosted and private.** Ships as a Docker image that runs behind a tunnel
-  with **no exposed ports**; the app gates itself with signed-cookie sessions.
+- **Self-hosted and private.** Ships as a published Docker image
+  (`ghcr.io/joemc3/ship-log`) that runs behind a tunnel with **no exposed ports**; the app gates itself with signed-cookie sessions.
 
 ## The eight pages
 
@@ -180,32 +180,60 @@ git; it never touches the running app.
 
 ## Self-hosting
 
-Ship's Log ships as a Docker image. **Two things are required no matter how you
-host it:** a private data repo (from `data-template/`) and a deploy credential for
-it. Then run it however you like:
+Ship's Log ships as a Docker image. GitHub Actions
+(`.github/workflows/image.yml`) builds it and publishes it to
+`ghcr.io/joemc3/ship-log` on every push to `main` and every `v*` tag; nothing is
+built on the box. **Two things are required no matter how you host it:** a private
+data repo (from `data-template/`) and a deploy credential for it. Then pick a shape:
 
-- **Docker behind your own reverse proxy** (the common case) — `docker compose up -d`
-  serves it on `:8080`; put Caddy / nginx / Traefik / Cloudflare in front for HTTPS.
+- **Docker behind your own reverse proxy** (the common case) — set
+  `COMPOSE_PROFILES=publish` in the box's `.env` and the app is served on
+  `127.0.0.1:8080` (change it with `PUBLISH_ADDR` / `PUBLISH_PORT`); put Caddy /
+  nginx / Traefik / Cloudflare in front for HTTPS, and set `TRUST_PROXY=1`.
 - **Docker behind a [Pangolin](https://github.com/fosrl/pangolin) tunnel** with no
-  exposed ports — the included `docker-compose.vps.yml` override (the reference
-  deployment).
+  exposed ports — leave `COMPOSE_PROFILES` blank and point the tunnel at the
+  container by name (the reference deployment).
 - **Without Docker** — `npm ci && npm run build:ui && npm start` behind any HTTPS
   proxy.
 
-The full, copy-paste, beginner-friendly walkthrough for all of these — create the
-data repo, mint the credential, set secrets, run it, wire up HTTPS, and use Cowork —
-is in **[`docs/DEPLOY-CHECKLIST.md`](docs/DEPLOY-CHECKLIST.md)**.
+A box runs from one tracked file, [`deploy/compose.yml`](deploy/compose.yml), plus a
+`.env` (documented by [`deploy/.env.example`](deploy/.env.example)) and a `secrets/`
+directory. There is no git checkout of the app on the box.
+
+The full, copy-paste, beginner-friendly walkthrough — create the data repo, mint
+the credential, set secrets, run it, wire up HTTPS, update it, and use Cowork — is
+in **[`docs/DEPLOY-CHECKLIST.md`](docs/DEPLOY-CHECKLIST.md)**.
 
 ```bash
-docker compose up -d --build                                          # Docker, on :8080 (add your own TLS proxy)
-docker compose -f docker-compose.yml -f docker-compose.vps.yml up -d  # Docker + Pangolin tunnel (no open ports)
+# in a box directory holding compose.yml, .env and secrets/
+docker compose pull && docker compose up -d
 ```
 
-Key environment variables (full reference in the deploy checklist):
+No registry access? Build the image yourself and use it as the `local` tag:
+`docker build -t ghcr.io/joemc3/ship-log:local .`, then set `SHIPLOG_TAG=local`
+and `SHIPLOG_PULL_POLICY=never` in `.env`.
+
+CI (`.github/workflows/ci.yml`) runs `npm run check` (typecheck, tests, SPA build)
+on every pull request and on `main`.
+
+**Box settings (compose-level).** These live in the box's `.env` and are read by
+`deploy/compose.yml`, not by the app. See `deploy/.env.example`.
 
 | Variable | Purpose |
 |---|---|
-| `DATA_REPO_URL` | your private data repo; cloned on first boot. Unset (with no `DATA_DIR`) ⇒ demo mode. |
+| `COMPOSE_PROJECT_NAME` | names the volumes (`<name>_shiplog-users`, `<name>_shiplog-data`). Keep a box's existing name and its volumes carry over. |
+| `SHIPLOG_CONTAINER_NAME` | the container name the tunnel targets, by name, never by IP. |
+| `SHIPLOG_IMAGE` / `SHIPLOG_TAG` | the image (default `ghcr.io/joemc3/ship-log`) and which build to run: `main`, `sha-<7>`, `1.2.3`, `latest`. |
+| `SHIPLOG_PULL_POLICY` | `missing` (default) or `never` for a locally built image. |
+| `EDGE_NETWORK` / `EDGE_EXTERNAL` | the tunnel's Docker network (default `pangolin`, external). |
+| `COMPOSE_PROFILES` / `PUBLISH_ADDR` / `PUBLISH_PORT` | `publish` turns on a host-port forwarder for a reverse proxy on the host. Blank on a tunnel box. |
+| `*_FILE` forms | `SESSION_SECRET_FILE`, `OWNER_PASSWORD_FILE`, `DATA_REPO_TOKEN_FILE`, `ASSISTANT_API_KEY_FILE`: paths under `/run/secrets/` (the box's `secrets/` dir). Preferred over the inline forms. |
+
+Key app environment variables (full reference in the deploy checklist):
+
+| Variable | Purpose |
+|---|---|
+| `DATA_REPO_URL` | your private data repo; cloned on first boot. Blank (with `DATA_DIR` blank too) ⇒ demo mode. |
 | `DATA_SSH_KEY_PATH` *or* `DATA_REPO_TOKEN` | the deploy credential (SSH key or fine-grained PAT) for that repo. |
 | `SESSION_SECRET` | signs session cookies (required outside demo). |
 | `OWNER_USERNAME` / `OWNER_PASSWORD` | seed the first owner on first boot. |
@@ -237,12 +265,9 @@ conversation in the real chat furniture, plus a composer that replies with one
 honest canned line. It never calls the API. This is presentation only — connecting
 a real agent still requires `ASSISTANT_URL` on a non-demo deployment.
 
-**VPS secret file required even when unused.** `docker-compose.vps.yml` always
-mounts `secrets/assistant_api_key` as a Docker secret (alongside the other three).
-If you are not enabling the Purser, create an empty placeholder so the secret
-mount succeeds: `touch secrets/assistant_api_key`. Alternatively, remove the
-`assistant_api_key` entry from both the `secrets:` block and the service's
-`ASSISTANT_API_KEY_FILE` env line in your copy of `docker-compose.vps.yml`.
+**No placeholder secret needed.** `deploy/compose.yml` mounts the box's `secrets/`
+directory; the Purser key is only read when `ASSISTANT_API_KEY_FILE` names a file
+in it, so leave it blank when the Purser is off.
 
 **Prerequisites.** You need a self-hosted agent that exposes an OpenAI-compatible
 HTTP endpoint (`POST /v1/chat/completions` with streaming). The agent can run on
@@ -285,7 +310,7 @@ value counts as unset, so a blank line in `.env` falls back to the default:
 | Variable | Purpose |
 |---|---|
 | `ASSISTANT_URL` | **Required.** Base URL of the agent. Setting this enables the feature. |
-| `ASSISTANT_API_KEY` | Bearer token the agent's API server requires. Or supply `ASSISTANT_API_KEY_FILE` (VPS secret form). |
+| `ASSISTANT_API_KEY` | Bearer token the agent's API server requires. Or supply `ASSISTANT_API_KEY_FILE` (a file under `secrets/`; preferred). |
 | `ASSISTANT_LABEL` | Optional. UI label for the nav item and page (default: `Ask the Purser`). |
 | `ASSISTANT_SESSION_ID` | Optional. Shared conversation id for the communal thread (default: `shiplog`). |
 | `ASSISTANT_MODEL` | **Leave unset with Hermes**, which ignores it and runs whatever model its own config names (it only echoes the string back). Only for a generic OpenAI-compatible server that picks the model by name (default: `default`). |

@@ -1,5 +1,7 @@
 # Optional AI Purser — Implementation Plan
 
+> **Superseded (2026-12-01):** deployment now runs a published image with deploy/compose.yml; see docs/DEPLOY-CHECKLIST.md.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add an optional, off-by-default in-app web chat that lets authenticated owners and crew talk to a self-hosted OpenAI-compatible agent (the "Purser"), proxied server-side over SSE, with the logged-in identity injected and per-person memory.
