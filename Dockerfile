@@ -30,7 +30,9 @@
 # ----------------------------------------------------------------------------
 # Stage 1 — builder: install everything and build the SPA bundle.
 # ----------------------------------------------------------------------------
-FROM node:20-bookworm AS builder
+# The SPA bundle is the same on every CPU, so this stage runs on the build
+# machine's own platform (no QEMU) and its output is copied into each runtime.
+FROM --platform=$BUILDPLATFORM node:20-bookworm AS builder
 WORKDIR /app
 
 # Install all deps (incl. dev: vite, react, typescript) against the lockfile.

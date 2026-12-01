@@ -170,9 +170,10 @@ running.
 **Rollback (demo).**
 ```bash
 cd ~/shiplog-demo && docker compose down
-cd ~/ship-log && docker compose -f docker-compose.demo.yml up -d --build
+cd ~/ship-log && docker compose -f docker-compose.demo.yml up -d --no-build
+docker inspect shiplog-demo --format '{{.Config.Image}} {{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'
 ```
-*You should see:* `shiplog-demo` running from `ship-log:latest` again.
+*You should see:* `ship-log:latest pangolin`, and the demo site answering.
 
 ---
 
@@ -225,17 +226,24 @@ ahead, wait for the next sync (5 minutes) and check again.
 anything changes.** It holds every crew account and password hash, and the
 Purser's chat log. The data volume is a clone of `valkyrie-log`, but back it
 up too; it is small.
+The `--user` flag makes the tarballs yours, not root's, so `chmod` works and
+the password hashes are not left world-readable.
 ```bash
-mkdir -p ~/shiplog-backups
-docker run --rm -v ship-log_shiplog-users:/v:ro -v ~/shiplog-backups:/out alpine \
+mkdir -p ~/shiplog-backups && chmod 700 ~/shiplog-backups
+docker run --rm --user "$(id -u):$(id -g)" -v ship-log_shiplog-users:/v:ro -v ~/shiplog-backups:/out alpine \
   tar czf /out/shiplog-users-$(date +%F).tgz -C /v .
-docker run --rm -v ship-log_shiplog-data:/v:ro -v ~/shiplog-backups:/out alpine \
+docker run --rm --user "$(id -u):$(id -g)" -v ship-log_shiplog-data:/v:ro -v ~/shiplog-backups:/out alpine \
   tar czf /out/shiplog-data-$(date +%F).tgz -C /v .
-tar tzf ~/shiplog-backups/shiplog-users-$(date +%F).tgz
 chmod 600 ~/shiplog-backups/*
+tar tzf ~/shiplog-backups/shiplog-users-$(date +%F).tgz
+docker exec ship-log-shiplog-1 sha256sum /app/var/users.json | tee ~/shiplog-backups/users.sha256
+ls -l ~/shiplog-backups
 ```
-*You should see:* the listing includes `./users.json`. Copy the users backup
-off the box too (to the Mac):
+*You should see:* the listing includes `./users.json`; a checksum line; and
+the files owned by you with mode `-rw-------`. (If a `tar` line says
+"Permission denied", your uid is not 1000: drop `--user ...` from both lines
+and run `sudo chown -R "$(id -u):$(id -g)" ~/shiplog-backups` before the
+`chmod`.) Copy the users backup off the box too (to the Mac):
 `scp joemc3@2524.info:shiplog-backups/shiplog-users-*.tgz ~/Backups/`.
 
 **2.4 Make the box directory and fetch the two files at the merge commit.**
@@ -280,13 +288,19 @@ print 1000 for `joemc3`.)
 **2.6 Check what compose will run, and pull.**
 ```bash
 docker compose config | grep -E '^name:|container_name|image:|external|published|TRUST_PROXY|COOKIE_SECURE|DATA_DIR|ship-log_shiplog'
+docker compose config | sed -n '/environment:/,/extra_hosts:/p' | grep -v ': null$' | grep -v ': ""$' | cut -d: -f1 | grep -E 'SESSION_SECRET|ASSISTANT_API_KEY|DATA_SSH_KEY_PATH'
 docker compose pull
 ```
+(The second line prints only the names of keys that have a value, never the
+values themselves; a key that is unset or blank is left out.)
 *You should see:* `name: ship-log`, `container_name: ship-log-shiplog-1`,
 `image: ghcr.io/joemc3/ship-log:sha-...`, `external: true`,
 `TRUST_PROXY: "1"`, `COOKIE_SECURE: "true"`, `DATA_DIR: /app/data`, the two
 volume names `ship-log_shiplog-users` and `ship-log_shiplog-data` (the same
-volumes as today), no `published:` line, and then `shiplog Pulled`.
+volumes as today), no `published:` line; then the key names `SESSION_SECRET`
+(and `SESSION_SECRET_FILE`), `DATA_SSH_KEY_PATH`, and `ASSISTANT_API_KEY` if
+the Purser is on (a missing `SESSION_SECRET` here means the container would
+not boot: stop and fix `.env`); then `shiplog Pulled`.
 
 **2.7 Stop the old stack, keeping its volumes.** (The site goes down here.)
 ```bash
@@ -306,8 +320,15 @@ docker compose logs --tail 20 shiplog
 *You should see:* `ship-log-shiplog-1  ghcr.io/joemc3/ship-log:sha-...  Up ...
 (healthy)`, and in the log `Sync scheduler running (pull every 300s).` and
 `Ship's Log server listening on :8080` with no `READ-ONLY`. You should **not**
-see `Bootstrapped owner`: that line means the app found an empty users store,
-so it is not on the old volume. If you see it, roll back now.
+see `Bootstrapped owner` or `No owner configured`: either means the app found
+an empty users store, so it is not on the old volume. If you see one, roll
+back now. Then the positive check:
+```bash
+docker exec ship-log-shiplog-1 sha256sum /app/var/users.json
+cat ~/shiplog-backups/users.sha256
+```
+*You should see:* the same checksum twice (the users store is the one backed
+up in 2.3).
 
 **2.9 Check it from outside, and that nothing is published.**
 ```bash
@@ -331,18 +352,24 @@ docker compose logs --since 10m shiplog | grep -i -E 'sync|pull|push|error' | ta
 around). Keep `~/shiplog-backups`.
 
 **Rollback (live).** The volumes were never touched, so the old stack picks
-them straight back up:
+them straight back up. Its image, `ship-log:latest`, is still on the box, so
+nothing is rebuilt or downloaded while the site is down.
 ```bash
 cd ~/shiplog && docker compose down
-cd ~/ship-log && docker compose up -d --build
 ```
-*You should see:* `ship-log-shiplog-1` running from `ship-log:latest` and the
-site answering. If the users store was damaged, restore it before starting
-the old stack:
+Only if the users store was damaged (2.8 showed an empty store or a different
+checksum), restore it now, before starting the old stack:
 ```bash
 docker run --rm -v ship-log_shiplog-users:/v -v ~/shiplog-backups:/in alpine \
-  sh -c 'rm -rf /v/* && tar xzf /in/shiplog-users-<date>.tgz -C /v'
+  sh -c 'rm -rf /v/* && tar xzf /in/shiplog-users-<date>.tgz -C /v && chown -R 1000:1000 /v'
 ```
+Then start the old stack and check it is back on the tunnel network:
+```bash
+cd ~/ship-log && docker compose up -d --no-build
+docker inspect ship-log-shiplog-1 --format '{{.Config.Image}} {{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'
+```
+*You should see:* `ship-log:latest pangolin ship-log_default` (in any order),
+and https://valkyrie.2524.info answering.
 
 ---
 
@@ -351,10 +378,12 @@ docker run --rm -v ship-log_shiplog-users:/v -v ~/shiplog-backups:/in alpine \
 **Updating a box.** Change `SHIPLOG_TAG` in `.env` to the new `sha-` (or
 release) tag, then:
 ```bash
-docker compose pull && docker compose up -d
+docker compose pull --policy always && docker compose up -d
 ```
-A box that follows `main` only needs the second line's `pull` and `up`. To go
-back, put the previous tag back and run the same two commands.
+A box that follows `main` runs the same line without editing `.env`. Keep
+`--policy always`: a plain `docker compose pull` skips a tag already on the
+box, so `main` would never move. To go back, put the previous tag back and run
+the same line.
 
 **One real reboot.** The reboot test for this change ran in an isolated
 Docker engine on a Mac. It showed the container returns by itself after a

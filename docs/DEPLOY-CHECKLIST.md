@@ -148,12 +148,14 @@ built on your box. The only difference is how traffic reaches it:
 - **B — behind a Pangolin tunnel**, with no host ports published (the reference
   deployment).
 
-**1. Make the box directory and download the two files.** Pick a tag: a release such
-as `v1.2.3`, or `main`.
+**1. Make the box directory and download the two files.** Pick the git ref to
+download them from: a release tag such as `v1.2.3`, or `main`. Use the same
+release for `SHIPLOG_TAG` below.
 ```bash
+REF=main                                                  # or v1.2.3
 mkdir -p ~/ship-log-box/secrets && cd ~/ship-log-box     # same folder as Part 2A
-curl -fsSLO https://raw.githubusercontent.com/joemc3/ship-log/main/deploy/compose.yml
-curl -fsSL https://raw.githubusercontent.com/joemc3/ship-log/main/deploy/.env.example -o .env
+curl -fsSLO https://raw.githubusercontent.com/joemc3/ship-log/$REF/deploy/compose.yml
+curl -fsSL https://raw.githubusercontent.com/joemc3/ship-log/$REF/deploy/.env.example -o .env
 ```
 You should see `compose.yml` and `.env` when you run `ls -a`. Don't edit
 `compose.yml`; everything that differs between boxes lives in `.env`.
@@ -170,6 +172,8 @@ The ones you must set:
 | `OWNER_USERNAME` | your first account's name. |
 | `COOKIE_SECURE` | `true` (you serve over HTTPS). |
 | `TRUST_PROXY` | `1` (one tunnel or reverse proxy in front). |
+| `EDGE_NETWORK` / `EDGE_EXTERNAL` | Option B: your tunnel's network (`pangolin`) and `true`. Option A (no tunnel): any name, e.g. `shiplog-edge`, and **`false`**, so compose creates it. Left at `pangolin`/`true` with no such network, `up` fails with "network pangolin declared as external, but could not be found". |
+| `COMPOSE_PROFILES` | Option A: `publish` (and `PUBLISH_ADDR`/`PUBLISH_PORT`). Option B: blank. |
 
 > **`TRUST_PROXY`:** anything in front of the app — Caddy, nginx, Cloudflare, a
 > Pangolin tunnel — forwards the visitor's address in `X-Forwarded-For`. `1` makes
@@ -195,7 +199,7 @@ than the SSH key; keep the key at 600 and owned by 1000.)
 
 **4. Pull and start it.**
 ```bash
-docker compose pull && docker compose up -d
+docker compose pull --policy always && docker compose up -d
 docker compose logs -f shiplog
 ```
 You should see `Bootstrapped owner` and `Sync scheduler running`, and
@@ -311,8 +315,9 @@ The box never builds; it pulls a published image.
 ```bash
 cd ~/ship-log-box
 # pinned tag: edit SHIPLOG_TAG in .env to the new release (e.g. 1.3.0), then
-docker compose pull && docker compose up -d
-# following a tag such as main: just run the same two commands
+docker compose pull --policy always && docker compose up -d
+# following a tag such as main: just run the same line. `--policy always` matters:
+# a plain `docker compose pull` skips a tag that is already on the box.
 ```
 You should see the container recreated and `healthy`, and the version you expect in
 the app. **Back up the users store first** (above) for anything bigger than a patch.

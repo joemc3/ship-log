@@ -32,3 +32,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      # The box's compose file must parse with the documented .env (catches a
+      # broken interpolation or a key compose rejects; the runner has compose).
+      - run: docker compose -f deploy/compose.yml --env-file deploy/.env.example config -q

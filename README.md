@@ -206,7 +206,7 @@ in **[`docs/DEPLOY-CHECKLIST.md`](docs/DEPLOY-CHECKLIST.md)**.
 
 ```bash
 # in a box directory holding compose.yml, .env and secrets/
-docker compose pull && docker compose up -d
+docker compose pull --policy always && docker compose up -d
 ```
 
 No registry access? Build the image yourself and use it as the `local` tag:

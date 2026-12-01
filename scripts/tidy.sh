@@ -25,6 +25,9 @@ if docker network inspect pangolin >/dev/null 2>&1 && [ "${SHIPLOG_TIDY_FORCE:-}
   exit 1
 fi
 
+failed=0
+warn() { echo "tidy: WARNING: could not remove $1 (still in use?)" >&2; failed=1; }
+
 project_re='^(sailing|ship-log|shiplog|shiplog-.*)$'
 label=com.docker.compose.project
 
@@ -43,15 +46,19 @@ ids=$(docker ps -aq --filter "label=ship-log.tidy=true")
 [ -n "$ids" ] && { docker rm -f $ids >/dev/null; echo "tidy: removed labelled helper containers"; removed=1; }
 
 for p in $projects; do
+  # `|| warn`: a network another project's container still uses, or a volume
+  # in use, is reported and skipped; the rest of the tidy carries on.
   nets=$(docker network ls -q --filter "label=$label=$p")
-  [ -n "$nets" ] && { docker network rm $nets >/dev/null; echo "tidy: removed networks of project $p"; removed=1; }
+  [ -n "$nets" ] && { docker network rm $nets >/dev/null || warn "network(s) of $p"; echo "tidy: removed networks of project $p"; removed=1; }
   vols=$(docker volume ls -q --filter "label=$label=$p")
-  [ -n "$vols" ] && { docker volume rm $vols >/dev/null; echo "tidy: removed volumes of project $p"; removed=1; }
+  [ -n "$vols" ] && { docker volume rm $vols >/dev/null || warn "volume(s) of $p"; echo "tidy: removed volumes of project $p"; removed=1; }
 done
 nets=$(docker network ls -q --filter "label=ship-log.tidy=true")
-[ -n "$nets" ] && { docker network rm $nets >/dev/null; echo "tidy: removed labelled networks"; removed=1; }
+[ -n "$nets" ] && { docker network rm $nets >/dev/null || warn "labelled network(s)"; echo "tidy: removed labelled networks"; removed=1; }
 vols=$(docker volume ls -q --filter "label=ship-log.tidy=true")
-[ -n "$vols" ] && { docker volume rm $vols >/dev/null; echo "tidy: removed labelled volumes"; removed=1; }
+[ -n "$vols" ] && { docker volume rm $vols >/dev/null || warn "labelled volume(s)"; echo "tidy: removed labelled volumes"; removed=1; }
+
+[ "$failed" = 1 ] && { echo "tidy: some items were left (see warnings above)." >&2; exit 1; }
 
 [ "$removed" = 0 ] && echo "tidy: nothing of this project's was running."
 exit 0

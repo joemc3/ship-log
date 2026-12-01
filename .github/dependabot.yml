@@ -14,10 +14,15 @@ updates:
       actions:
         patterns: ["*"]
 
+  # Majors (node:20 -> node:24) are left out: they must move together with
+  # ci.yml's node-version and be tested, so they are a deliberate change.
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       docker-base:
         patterns: ["*"]

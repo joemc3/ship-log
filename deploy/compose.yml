@@ -5,7 +5,7 @@
 #     compose.yml        this file (downloaded at a release tag, never edited)
 #     .env               everything that differs between boxes (see .env.example)
 #     secrets/           the secret files the .env points at (may be empty)
-# then:  docker compose pull && docker compose up -d
+# then:  docker compose pull --policy always && docker compose up -d
 #
 # What the .env decides (nothing box-specific is written here):
 #   * the compose project name, which names the two volumes and the container
@@ -28,8 +28,10 @@ x-shiplog-image: &image ${SHIPLOG_IMAGE:-ghcr.io/joemc3/ship-log}:${SHIPLOG_TAG:
 services:
   shiplog:
     image: *image
-    # `missing` pulls only when the tag is not on the box; `docker compose pull`
-    # is how a box moves to a newer image. `never` is for an image built locally.
+    # `missing`: `up` pulls only when the tag is not on the box, so a reboot or a
+    # plain `up` never waits on the registry. A plain `docker compose pull` also
+    # skips a tag already present, so move a box to a newer build of the same tag
+    # with `docker compose pull --policy always`. `never` is for a local build.
     pull_policy: ${SHIPLOG_PULL_POLICY:-missing}
     container_name: ${SHIPLOG_CONTAINER_NAME:?set SHIPLOG_CONTAINER_NAME in .env (the name the tunnel targets)}
     restart: unless-stopped

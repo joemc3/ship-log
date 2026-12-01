@@ -619,12 +619,12 @@ same change.
   `deploy/compose.yml` and `deploy/.env.example` together (and `README.md`'s
   tables). The deploy test fails if `compose.yml` reads a variable that
   `.env.example` does not document.
-- **Updating a box:** change `SHIPLOG_TAG` (or `docker compose pull` for a
+- **Updating a box:** change `SHIPLOG_TAG` (or `docker compose pull --policy always` for a
   followed tag), then `docker compose up -d`. Rollback is the previous tag. The
   two live boxes (valkyrie.2524.info, ship-log.2524.cloud) move over with
   `docs/CUTOVER-RUNBOOK.md`.
 - **First deploy** (private `<boat>-log` data repo → deploy key / PAT → box dir with
-  `compose.yml`, `.env`, `secrets/` → `docker compose pull && up -d` → point the
+  `compose.yml`, `.env`, `secrets/` → `docker compose pull --policy always && up -d` → point the
   tunnel at the container name → log in as owner) is walked through
   step-by-step in `docs/DEPLOY-CHECKLIST.md`.
 
