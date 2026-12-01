@@ -1,0 +1,38 @@
+# Dependabot: what proposes dependency bumps, and how often.
+#   * GitHub Actions and the Docker base images: monthly, one grouped PR each.
+#   * npm: security updates only. `open-pull-requests-limit: 0` turns off npm
+#     version-update PRs; Dependabot security updates (enabled in the repo's
+#     Settings -> Advanced Security) still open PRs for advisories, grouped.
+# Reference: https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Majors (node:20 -> node:24) are left out: they must move together with
+  # ci.yml's node-version and be tested, so they are a deliberate change.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      docker-base:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]

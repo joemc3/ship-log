@@ -84,7 +84,7 @@ const SECRET_FILE_VARS = ['SESSION_SECRET', 'OWNER_PASSWORD', 'DATA_REPO_TOKEN',
 /**
  * Resolve `<NAME>_FILE` Docker-secret indirection into `<NAME>` on a shallow copy
  * of the env. Docker/compose mounts each secret at `/run/secrets/<name>` and the
- * VPS override points `SESSION_SECRET_FILE`/`OWNER_PASSWORD_FILE`/… at those paths;
+ * box's `deploy/compose.yml` points `SESSION_SECRET_FILE`/`OWNER_PASSWORD_FILE`/… at those paths;
  * this reads the file so the rest of config sees a plain value. A missing file is a
  * loud boot error (a misconfigured secret must never silently fall through to demo
  * mode or an empty secret).

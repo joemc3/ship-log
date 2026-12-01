@@ -1,0 +1,133 @@
+# Ship's Log — the ONE compose file a box runs. It pulls the published image;
+# there is no build and no git checkout of the app on the box.
+#
+# A box directory holds exactly three things:
+#     compose.yml        this file (downloaded at a release tag, never edited)
+#     .env               everything that differs between boxes (see .env.example)
+#     secrets/           the secret files the .env points at (may be empty)
+# then:  docker compose pull --policy always && docker compose up -d
+#
+# What the .env decides (nothing box-specific is written here):
+#   * the compose project name, which names the two volumes and the container
+#     (keep a box's existing name and its volumes carry straight over);
+#   * the container name the tunnel targets (BY NAME, never by IP);
+#   * the image and tag (follow `main`, or pin `sha-abc1234` / `1.2.3`);
+#   * real box vs demo (DATA_REPO_URL + DATA_DIR set, or both blank);
+#   * the tunnel network, and whether any host port is published at all.
+#
+# Kept from PR #15: no static IP anywhere (a pinned address can be taken by
+# another container after a reboot, and this one then fails to start and stays
+# down; that took valkyrie.2524.info down on 2026-11-12). No host port unless the
+# `publish` profile is switched on in .env. TRUST_PROXY comes from .env (1 behind
+# the tunnel).
+
+name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME in .env (it names the volumes)}
+
+x-shiplog-image: &image ${SHIPLOG_IMAGE:-ghcr.io/joemc3/ship-log}:${SHIPLOG_TAG:-main}
+
+services:
+  shiplog:
+    image: *image
+    # `missing`: `up` pulls only when the tag is not on the box, so a reboot or a
+    # plain `up` never waits on the registry. A plain `docker compose pull` also
+    # skips a tag already present, so move a box to a newer build of the same tag
+    # with `docker compose pull --policy always`. `never` is for a local build.
+    pull_policy: ${SHIPLOG_PULL_POLICY:-missing}
+    container_name: ${SHIPLOG_CONTAINER_NAME:?set SHIPLOG_CONTAINER_NAME in .env (the name the tunnel targets)}
+    restart: unless-stopped
+    environment:
+      # --- Real box or demo ---------------------------------------------------
+      # Demo = BOTH of these blank: the bundled sample boat, read-only, no login,
+      # no sync, no secrets needed. A real box sets both (DATA_DIR=/app/data).
+      DATA_REPO_URL: ${DATA_REPO_URL:-}
+      DATA_DIR: ${DATA_DIR-/app/data}
+      PULL_INTERVAL: ${PULL_INTERVAL:-300}
+
+      # --- Secrets: a file under secrets/ (the _FILE form), or inline --------
+      # A _FILE path is inside the container: /run/secrets/<file> is
+      # ./secrets/<file> on the box. The inline forms below are written with no
+      # value on purpose: compose then passes them only when .env sets them, and
+      # omits them otherwise (a blank SESSION_SECRET would fail the app's boot
+      # check, even in demo). An inline value wins over its _FILE.
+      SESSION_SECRET_FILE: ${SESSION_SECRET_FILE:-}
+      OWNER_USERNAME: ${OWNER_USERNAME:-}
+      OWNER_PASSWORD_FILE: ${OWNER_PASSWORD_FILE:-}
+      DATA_SSH_KEY_PATH: ${DATA_SSH_KEY_PATH:-}
+      DATA_REPO_TOKEN_FILE: ${DATA_REPO_TOKEN_FILE:-}
+      SESSION_SECRET:
+      OWNER_PASSWORD:
+      DATA_REPO_TOKEN:
+
+      # --- Fixed for every box ------------------------------------------------
+      USERS_PATH: /app/var/users.json
+      PORT: 8080
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      # 1 behind the tunnel (or any one reverse proxy); blank on a bare box.
+      TRUST_PROXY: ${TRUST_PROXY:-}
+
+      # --- Optional Purser (off unless ASSISTANT_URL is set) -------------------
+      ASSISTANT_URL: ${ASSISTANT_URL:-}
+      ASSISTANT_API_KEY:
+      ASSISTANT_API_KEY_FILE: ${ASSISTANT_API_KEY_FILE:-}
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-}
+      ASSISTANT_LABEL: ${ASSISTANT_LABEL:-}
+      ASSISTANT_SESSION_ID: ${ASSISTANT_SESSION_ID:-}
+    # Lets the Purser reach an agent running on the host (not in a container).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Users store (hashed passwords): the one thing git cannot regenerate.
+      # Back it up before any change. Never in the data repo.
+      - shiplog-users:/app/var
+      # The data repo's working clone.
+      - shiplog-data:/app/data
+      # Secret files, read-only. Files must be readable by uid 1000 (the
+      # image's `node` user); an SSH key must also be mode 600.
+      - ./secrets:/run/secrets:ro
+    networks:
+      default: {}
+      edge:
+        aliases: [shiplog]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/me').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+
+  # Off unless .env has COMPOSE_PROFILES=publish. A plain TCP forwarder from a
+  # host port to the app, for a box with a reverse proxy on the host (Caddy,
+  # nginx) or for local use. A tunnel box leaves it off and publishes nothing.
+  # It runs the same image, so it adds no dependency.
+  publish:
+    image: *image
+    pull_policy: ${SHIPLOG_PULL_POLICY:-missing}
+    profiles: [publish]
+    restart: unless-stopped
+    depends_on: [shiplog]
+    command:
+      - node
+      - -e
+      - >-
+        const net=require('net');
+        net.createServer(c=>{const s=net.connect(8080,'shiplog');
+        c.pipe(s).pipe(c);c.on('error',()=>s.destroy());s.on('error',()=>c.destroy());})
+        .listen(8080)
+    ports:
+      - "${PUBLISH_ADDR:-127.0.0.1}:${PUBLISH_PORT:-8080}:8080"
+    networks:
+      default: {}
+
+volumes:
+  # Compose names these <project>_shiplog-users / <project>_shiplog-data, the
+  # same names the old build-on-the-box file used, so a box that keeps its
+  # project name keeps its volumes.
+  shiplog-users:
+  shiplog-data:
+
+networks:
+  edge:
+    # The tunnel's network. On a Pangolin box it already exists (external). For
+    # local use set EDGE_EXTERNAL=false and compose creates and removes it.
+    name: ${EDGE_NETWORK:-pangolin}
+    external: ${EDGE_EXTERNAL:-true}

@@ -6,11 +6,13 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.ui.json",
+    "check": "npm run typecheck && npm test && npm run build:ui",
     "start": "tsx src/server/index.ts",
     "dev": "tsx watch src/server/index.ts",
     "dev:ui": "vite --config src/ui/vite.config.ts",
     "build:ui": "vite build --config src/ui/vite.config.ts",
-    "preview:ui": "vite preview --config src/ui/vite.config.ts"
+    "preview:ui": "vite preview --config src/ui/vite.config.ts",
+    "tidy": "bash scripts/tidy.sh"
   },
   "keywords": [],
   "author": "",

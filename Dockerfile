@@ -1,6 +1,12 @@
 # syntax=docker/dockerfile:1
 #
-# Ship's Log — multi-stage image (mirrors the DA-RAG VPS deployment pattern).
+# Ship's Log — multi-stage image. Built and published by GitHub Actions
+# (.github/workflows/image.yml) to ghcr.io/joemc3/ship-log; a box pulls it and
+# runs it with deploy/compose.yml. Nothing is built on a box.
+#
+# Local build, tagged the way the box file expects:
+#   docker build -t ghcr.io/joemc3/ship-log:local .
+# then SHIPLOG_TAG=local and SHIPLOG_PULL_POLICY=never in the box's .env.
 #
 #   stage 1 (builder): full `npm ci`, build the SPA (npm run build:ui → dist/ui).
 #   stage 2 (runtime):  slim node:20, prod deps only + the `tsx` loader, the
@@ -24,7 +30,9 @@
 # ----------------------------------------------------------------------------
 # Stage 1 — builder: install everything and build the SPA bundle.
 # ----------------------------------------------------------------------------
-FROM node:20-bookworm AS builder
+# The SPA bundle is the same on every CPU, so this stage runs on the build
+# machine's own platform (no QEMU) and its output is copied into each runtime.
+FROM --platform=$BUILDPLATFORM node:20-bookworm AS builder
 WORKDIR /app
 
 # Install all deps (incl. dev: vite, react, typescript) against the lockfile.
@@ -46,6 +54,9 @@ RUN npm run build:ui
 # ----------------------------------------------------------------------------
 FROM node:20-bookworm-slim AS runtime
 ENV NODE_ENV=production
+# Links the published package to its repository on ghcr.io (the Actions build
+# also sets it through docker/metadata-action; this covers local builds).
+LABEL org.opencontainers.image.source=https://github.com/joemc3/ship-log
 WORKDIR /app
 
 # `git` is REQUIRED at runtime: the git layer (simple-git) shells out to the git
@@ -85,11 +96,13 @@ COPY src/data ./src/data
 COPY --from=builder /app/dist/ui ./dist/ui
 COPY demo ./demo
 
-# The users store defaults to /app/var/users.json (USERS_PATH). Create the dir so
-# a first boot can write it even before the named volume is populated; in
-# production this path is a mounted volume (see docker-compose.yml).
-RUN mkdir -p /app/var \
- && chown -R node:node /app/var
+# The users store (/app/var/users.json, USERS_PATH) and the data clone (/app/data,
+# DATA_DIR) are named volumes on a box (deploy/compose.yml). Both dirs are made
+# here and owned by `node`: Docker seeds a NEW named volume with the image dir's
+# ownership, so without /app/data in the image a fresh data volume is root-owned
+# and the first clone fails ("/app/data/.git: Permission denied").
+RUN mkdir -p /app/var /app/data \
+ && chown -R node:node /app/var /app/data
 
 # Drop to the unprivileged `node` user baked into the official image.
 USER node

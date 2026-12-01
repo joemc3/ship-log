@@ -57,7 +57,9 @@ async function buildApp(opts: BuildOpts = {}): Promise<{ app: Express; log: Chat
 
 async function login(app: Express, u: string, p: string) {
   const agent = request.agent(app);
-  await agent.post('/api/login').send({ username: u, password: p }).expect(200);
+  const r = await agent.post('/api/login').send({ username: u, password: p });
+  // The body says which 401 it was (an intermittent login 401 is under investigation).
+  expect(r.status, `login ${u}: ${JSON.stringify(r.body)}`).toBe(200);
   return agent;
 }
 
