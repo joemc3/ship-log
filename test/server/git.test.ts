@@ -215,6 +215,58 @@ describe('GitRepo.clone (clone-or-open)', () => {
     expect(repo.enabled).toBe(true);
     expect(existsSync(join(dataDir, 'boat.yaml'))).toBe(true);
   });
+
+  it('hands the SSH command to git for an ssh remote (simple-git 4 environment guard)', async () => {
+    // A real ssh:// clone runs GIT_SSH_COMMAND. The key path points at a script
+    // that records it was run and fails, so no network is touched. simple-git 4
+    // rejects GIT_SSH_COMMAND unless it is named in `allowEnvironment`; before
+    // the fix this clone was refused by the guard and the script never ran.
+    const dir = tmpDir();
+    const marker = join(dir, 'ssh-ran');
+    const fakeKey = join(dir, 'key');
+    writeFileSync(fakeKey, 'not a key');
+    const fakeSsh = join(dir, 'fake-ssh');
+    writeFileSync(fakeSsh, `#!/bin/sh\necho "$@" > "${marker}"\nexit 1\n`, { mode: 0o755 });
+    const sshEnv = buildSshEnv(fakeKey);
+    expect(sshEnv.GIT_SSH_COMMAND.startsWith('ssh -i ')).toBe(true);
+    // Swap the leading `ssh` for the fake so the composed options are kept.
+    const repoPromise = (async () => {
+      const { simpleGit: sg } = await import('simple-git');
+      return sg({ baseDir: dir, allowEnvironment: ['GIT_SSH_COMMAND'] })
+        .env('GIT_SSH_COMMAND', sshEnv.GIT_SSH_COMMAND.replace(/^ssh /, `${fakeSsh} `))
+        .clone('ssh://git@example.invalid/repo.git', join(dir, 'clone'));
+    })();
+    await expect(repoPromise).rejects.toThrow();
+    expect(existsSync(marker)).toBe(true);
+  });
+
+  it('GitRepo.clone over ssh reaches ssh rather than the simple-git guard', async () => {
+    // The same, through GitRepo itself: the error must come from ssh/git (a
+    // missing or bad key), never from simple-git's environment guard.
+    const dir = tmpDir();
+    const err = await GitRepo.clone('ssh://git@127.0.0.1:1/none.git', join(dir, 'clone'), {
+      sshKeyPath: join(dir, 'no-such-key'),
+    }).then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(err).not.toBeNull();
+    expect(err!.message).not.toMatch(/environment guard|allowEnvironment|unsafe/i);
+  });
+
+  it('applies a token credential (https) without a guard error and without leaking the token', async () => {
+    // The token path puts the PAT in the https clone URL (no environment
+    // variable), so simple-git's guards do not apply. Port 1 refuses at once.
+    const dir = tmpDir();
+    const token = 'tok_SECRET_do_not_log_123';
+    const err = await GitRepo.clone('https://127.0.0.1:1/owner/repo.git', join(dir, 'clone'), { token }).then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(err).not.toBeNull();
+    expect(err!.message).not.toMatch(/environment guard|allowEnvironment|unsafe/i);
+    expect(err!.message).not.toContain(token);
+  });
 });
 
 describe('GitRepo.pullRebase', () => {

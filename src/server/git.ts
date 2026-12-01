@@ -336,11 +336,21 @@ function isNonFastForward(err: unknown): boolean {
 function makeGit(dir: string, creds: GitCredentials): SimpleGit {
   const sshCmd = creds.sshKeyPath ? buildSshEnv(creds.sshKeyPath).GIT_SSH_COMMAND : undefined;
   if (!sshCmd) return simpleGit(dir);
-  // `allowUnsafeSshCommand` opts into the deliberate GIT_SSH_COMMAND we compose
-  // for the deploy key; without it simple-git's guard refuses the env var.
-  // We merge a single env override (keeping the inherited PATH/HOME/etc.) rather
-  // than replacing the whole environment — passing all of process.env trips
-  // simple-git's unsafe-var guard (GIT_EDITOR, …).
-  return simpleGit({ baseDir: dir, unsafe: { allowUnsafeSshCommand: true } })
+  // simple-git 4 refuses any GIT_* variable set through `.env()` unless it is
+  // named in `allowEnvironment` (its "environment guard"), and the same name also
+  // satisfies its unsafe-actions check for an SSH command. Naming exactly
+  // GIT_SSH_COMMAND is the narrow, documented replacement for v3's
+  // `unsafe: { allowUnsafeSshCommand: true }` (docs/PLUGIN-UNSAFE-ACTIONS.md,
+  // "Allow Environment" and the v4 migration table). Every other guarded variable
+  // stays blocked, and the command is composed here from DATA_SSH_KEY_PATH only,
+  // never from request data.
+  //
+  // `.env(name, value)` gives the child process exactly this one variable, not
+  // the parent's environment: git is found on the default search path
+  // (/usr/bin:/bin) and ssh finds the user's home from the password database.
+  // Passing `{ ...process.env, GIT_SSH_COMMAND }` instead would make every
+  // inherited GIT_*/EDITOR/PAGER variable count as explicitly set, and the guard
+  // would reject the task on a machine that has one.
+  return simpleGit({ baseDir: dir, allowEnvironment: ['GIT_SSH_COMMAND'] })
     .env('GIT_SSH_COMMAND', sshCmd);
 }
