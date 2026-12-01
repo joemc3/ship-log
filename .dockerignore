@@ -36,7 +36,12 @@ npm-debug.log*
 # Docs and the design prototype are not part of the runtime image.
 docs
 
-# The Docker artifacts themselves don't belong in the build context.
+# The Docker artifacts, the box files, CI and local tooling don't belong in the
+# build context.
 Dockerfile
-docker-compose*.yml
 .dockerignore
+deploy
+.github
+scripts
+.work
+.superpowers

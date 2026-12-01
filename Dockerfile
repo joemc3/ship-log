@@ -1,6 +1,12 @@
 # syntax=docker/dockerfile:1
 #
-# Ship's Log — multi-stage image (mirrors the DA-RAG VPS deployment pattern).
+# Ship's Log — multi-stage image. Built and published by GitHub Actions
+# (.github/workflows/image.yml) to ghcr.io/joemc3/ship-log; a box pulls it and
+# runs it with deploy/compose.yml. Nothing is built on a box.
+#
+# Local build, tagged the way the box file expects:
+#   docker build -t ghcr.io/joemc3/ship-log:local .
+# then SHIPLOG_TAG=local and SHIPLOG_PULL_POLICY=never in the box's .env.
 #
 #   stage 1 (builder): full `npm ci`, build the SPA (npm run build:ui → dist/ui).
 #   stage 2 (runtime):  slim node:20, prod deps only + the `tsx` loader, the
@@ -46,6 +52,9 @@ RUN npm run build:ui
 # ----------------------------------------------------------------------------
 FROM node:20-bookworm-slim AS runtime
 ENV NODE_ENV=production
+# Links the published package to its repository on ghcr.io (the Actions build
+# also sets it through docker/metadata-action; this covers local builds).
+LABEL org.opencontainers.image.source=https://github.com/joemc3/ship-log
 WORKDIR /app
 
 # `git` is REQUIRED at runtime: the git layer (simple-git) shells out to the git
