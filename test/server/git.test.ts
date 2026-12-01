@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 import { simpleGit } from 'simple-git';
 import { GitRepo, buildSshEnv, FALLBACK_AUTHOR } from '../../src/server/git.js';
 
@@ -214,6 +215,63 @@ describe('GitRepo.clone (clone-or-open)', () => {
     const repo = await GitRepo.clone(`file://${bare}`, dataDir, { sshKeyPath: '/secrets/deploy_key' });
     expect(repo.enabled).toBe(true);
     expect(existsSync(join(dataDir, 'boat.yaml'))).toBe(true);
+  });
+
+  it('simple-git contract: allowEnvironment lets git run the composed SSH command', async () => {
+    // A contract test of the library option makeGit relies on (it builds its own
+    // simpleGit instance, so it does not exercise makeGit; the next test does).
+    // A real ssh:// clone runs GIT_SSH_COMMAND; the command's `ssh` is swapped
+    // for a script that records it ran and fails, so no network is touched.
+    const dir = tmpDir();
+    const marker = join(dir, 'ssh-ran');
+    const fakeKey = join(dir, 'key');
+    writeFileSync(fakeKey, 'not a key');
+    const fakeSsh = join(dir, 'fake-ssh');
+    writeFileSync(fakeSsh, `#!/bin/sh\necho "$@" > "${marker}"\nexit 1\n`, { mode: 0o755 });
+    const sshEnv = buildSshEnv(fakeKey);
+    expect(sshEnv.GIT_SSH_COMMAND.startsWith('ssh -i ')).toBe(true);
+    // Swap the leading `ssh` for the fake so the composed options are kept.
+    const repoPromise = (async () => {
+      const { simpleGit: sg } = await import('simple-git');
+      return sg({ baseDir: dir, allowEnvironment: ['GIT_SSH_COMMAND'] })
+        .env('GIT_SSH_COMMAND', sshEnv.GIT_SSH_COMMAND.replace(/^ssh /, `${fakeSsh} `))
+        .clone('ssh://git@example.invalid/repo.git', join(dir, 'clone'));
+    })();
+    await expect(repoPromise).rejects.toThrow();
+    expect(existsSync(marker)).toBe(true);
+  });
+
+  it('GitRepo.clone over ssh reaches ssh rather than the simple-git guard', async () => {
+    // The same, through GitRepo itself: the error must come from ssh/git (a
+    // missing or bad key), never from simple-git's environment guard.
+    const dir = tmpDir();
+    const err = await GitRepo.clone('ssh://git@127.0.0.1:1/none.git', join(dir, 'clone'), {
+      sshKeyPath: join(dir, 'no-such-key'),
+    }).then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(err).not.toBeNull();
+    expect(err!.message).not.toMatch(/environment guard|allowEnvironment|unsafe/i);
+    // ...and positively from ssh/git: the missing key or the refused port.
+    expect(err!.message).toMatch(/ssh|Identity file|Could not read from remote|Connection refused/i);
+  });
+
+  it('applies a token credential (https) without a guard error and without leaking the token', async () => {
+    // The token path puts the PAT in the https clone URL (no environment
+    // variable), so simple-git's guards do not apply. Port 1 refuses at once.
+    const dir = tmpDir();
+    const token = 'tok_SECRET_do_not_log_123';
+    const err = await GitRepo.clone('https://127.0.0.1:1/owner/repo.git', join(dir, 'clone'), { token }).then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(err).not.toBeNull();
+    expect(err!.message).not.toMatch(/environment guard|allowEnvironment|unsafe/i);
+    expect(err!.message).not.toContain(token);
+    // The whole error object, as a logger would print it, must not carry the
+    // token either (simple-git keeps the command line on GitError.task).
+    expect(inspect(err, { depth: 10 })).not.toContain(token);
   });
 });
 

@@ -42,6 +42,13 @@ of finishing any change, before claiming it done.
   suite, jsdom env). `npm run typecheck` checks BOTH the server (`tsconfig.json`,
   which excludes `src/ui`) and the UI (`tsconfig.ui.json`).
 - Write tests with the code; keep the suite green (`npm run check`).
+- **Server tests and loopback ports:** the `server` project loads
+  `test/setup-loopback.ts`, which makes every supertest request reach the app
+  under test. supertest binds `listen(0)` to `::` and requests
+  `127.0.0.1:<port>`; on macOS another program can hold `127.0.0.1` on that port
+  (LM Studio answers 426, SteelSeries 400), which caused the "intermittent login
+  401" until 2026-12-01. Don't remove it; a stray status no route returns means
+  look here first. `SHIPLOG_LOOPBACK_TRACE=<file>` records each rebind.
 - `src/data/` is the headless data layer; one responsibility per file; the server
   imports only from `src/data/index.ts`.
 - Data layer modules: `record`, `schema`, `monetary`, `dataset`, `links`,
@@ -184,6 +191,19 @@ same change.
   no `DATA_REPO_URL`) opens the bundled demo dir with sync disabled. `index.ts`
   wires this; config gains `dataRepoUrl`/`sshKeyPath`/`repoToken`
   (`DEFAULT_CLONE_DIR = ./var/data` when only `DATA_REPO_URL` is set).
+- **simple-git 4 guards (since 2026-12-01).** simple-git 4 refuses any `GIT_*`
+  (or `EDITOR`/`VISUAL`/`PAGER`/`SSH_ASKPASS`) variable passed through `.env()`
+  unless it is named in `allowEnvironment`, and silently drops inherited ones
+  from git's environment. `makeGit` names exactly `GIT_SSH_COMMAND` for the deploy
+  key (the documented replacement for v3's `unsafe.allowUnsafeSshCommand`; it is
+  enough only from 4.1, so `package.json` requires `^4.1.0`). Consequences: an
+  operator-set `GIT_SSL_CAINFO`, `GIT_SSH_COMMAND` etc. in the container's
+  environment is ignored without an error; never widen `allowEnvironment` or pass
+  `{ ...process.env }` to fix that (every inherited guarded variable would then
+  count as explicitly set and the guard would reject the call). A failed clone is
+  rethrown as a plain `Error` carrying only git's message, because simple-git's
+  `GitError` keeps the token-bearing clone URL on `err.task` (tested in
+  `git.test.ts`).
 - **Crew write scope:** crew may create/edit trips (`POST`/`PUT /api/trips`) and
   mark maintenance complete (`POST /api/maintenance/:id/complete`, a dedicated
   narrow op that can never touch `costEst`). Everything else (other collections,
