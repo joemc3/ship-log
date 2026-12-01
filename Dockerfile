@@ -94,11 +94,13 @@ COPY src/data ./src/data
 COPY --from=builder /app/dist/ui ./dist/ui
 COPY demo ./demo
 
-# The users store defaults to /app/var/users.json (USERS_PATH). Create the dir so
-# a first boot can write it even before the named volume is populated; in
-# production this path is a mounted volume (see docker-compose.yml).
-RUN mkdir -p /app/var \
- && chown -R node:node /app/var
+# The users store (/app/var/users.json, USERS_PATH) and the data clone (/app/data,
+# DATA_DIR) are named volumes on a box (deploy/compose.yml). Both dirs are made
+# here and owned by `node`: Docker seeds a NEW named volume with the image dir's
+# ownership, so without /app/data in the image a fresh data volume is root-owned
+# and the first clone fails ("/app/data/.git: Permission denied").
+RUN mkdir -p /app/var /app/data \
+ && chown -R node:node /app/var /app/data
 
 # Drop to the unprivileged `node` user baked into the official image.
 USER node

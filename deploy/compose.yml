@@ -41,17 +41,20 @@ services:
       DATA_DIR: ${DATA_DIR-/app/data}
       PULL_INTERVAL: ${PULL_INTERVAL:-300}
 
-      # --- Secrets: inline in .env, or a file under secrets/ (the _FILE form) --
-      # The inline value wins when both are set. A _FILE path is inside the
-      # container: /run/secrets/<file> is ./secrets/<file> on the box.
-      SESSION_SECRET: ${SESSION_SECRET:-}
+      # --- Secrets: a file under secrets/ (the _FILE form), or inline --------
+      # A _FILE path is inside the container: /run/secrets/<file> is
+      # ./secrets/<file> on the box. The inline forms below are written with no
+      # value on purpose: compose then passes them only when .env sets them, and
+      # omits them otherwise (a blank SESSION_SECRET would fail the app's boot
+      # check, even in demo). An inline value wins over its _FILE.
       SESSION_SECRET_FILE: ${SESSION_SECRET_FILE:-}
       OWNER_USERNAME: ${OWNER_USERNAME:-}
-      OWNER_PASSWORD: ${OWNER_PASSWORD:-}
       OWNER_PASSWORD_FILE: ${OWNER_PASSWORD_FILE:-}
       DATA_SSH_KEY_PATH: ${DATA_SSH_KEY_PATH:-}
-      DATA_REPO_TOKEN: ${DATA_REPO_TOKEN:-}
       DATA_REPO_TOKEN_FILE: ${DATA_REPO_TOKEN_FILE:-}
+      SESSION_SECRET:
+      OWNER_PASSWORD:
+      DATA_REPO_TOKEN:
 
       # --- Fixed for every box ------------------------------------------------
       USERS_PATH: /app/var/users.json
@@ -62,7 +65,7 @@ services:
 
       # --- Optional Purser (off unless ASSISTANT_URL is set) -------------------
       ASSISTANT_URL: ${ASSISTANT_URL:-}
-      ASSISTANT_API_KEY: ${ASSISTANT_API_KEY:-}
+      ASSISTANT_API_KEY:
       ASSISTANT_API_KEY_FILE: ${ASSISTANT_API_KEY_FILE:-}
       ASSISTANT_MODEL: ${ASSISTANT_MODEL:-}
       ASSISTANT_LABEL: ${ASSISTANT_LABEL:-}

@@ -50,8 +50,21 @@ describe('deploy/compose.yml (the box file)', () => {
   });
 
   it('documents every variable it reads in .env.example', () => {
-    const vars = new Set([...read('deploy/compose.yml').matchAll(/\$\{([A-Z_]+)/g)].map((m) => m[1]));
-    for (const v of vars) expect(envExample, `${v} documented`).toMatch(new RegExp(`^${v}=`, 'm'));
+    const text = read('deploy/compose.yml');
+    const interpolated = [...text.matchAll(/\$\{([A-Z_]+)/g)].map((m) => m[1]);
+    // Value-less entries (`NAME:` with nothing after) pass a var only when set.
+    const passThrough = [...text.matchAll(/^ {6}([A-Z_]+):\s*$/gm)].map((m) => m[1]);
+    for (const v of new Set([...interpolated, ...passThrough])) {
+      expect(envExample, `${v} documented`).toMatch(new RegExp(`^#?${v}=`, 'm'));
+    }
+  });
+
+  it('never passes an inline secret as an empty string', () => {
+    const env = compose.services.shiplog.environment;
+    for (const k of ['SESSION_SECRET', 'OWNER_PASSWORD', 'DATA_REPO_TOKEN', 'ASSISTANT_API_KEY']) {
+      expect(env[k], `${k} is value-less`).toBeNull();
+      expect(envExample, `${k} is commented out`).toMatch(new RegExp(`^#${k}=$`, 'm'));
+    }
   });
 
   it('carries no secret value in .env.example', () => {
