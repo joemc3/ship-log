@@ -17,6 +17,8 @@ export default defineConfig({
           name: 'server',
           include: ['test/**/*.test.ts'],
           environment: 'node',
+          // Bind test servers to 127.0.0.1, where supertest connects (see the file).
+          setupFiles: ['./test/setup-loopback.ts'],
         },
       },
       {

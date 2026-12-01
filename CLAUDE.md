@@ -42,6 +42,13 @@ of finishing any change, before claiming it done.
   suite, jsdom env). `npm run typecheck` checks BOTH the server (`tsconfig.json`,
   which excludes `src/ui`) and the UI (`tsconfig.ui.json`).
 - Write tests with the code; keep the suite green (`npm run check`).
+- **Server tests and loopback ports:** the `server` project loads
+  `test/setup-loopback.ts`, which makes every supertest request reach the app
+  under test. supertest binds `listen(0)` to `::` and requests
+  `127.0.0.1:<port>`; on macOS another program can hold `127.0.0.1` on that port
+  (LM Studio answers 426, SteelSeries 400), which caused the "intermittent login
+  401" until 2026-12-01. Don't remove it; a stray status no route returns means
+  look here first. `SHIPLOG_LOOPBACK_TRACE=<file>` records each rebind.
 - `src/data/` is the headless data layer; one responsibility per file; the server
   imports only from `src/data/index.ts`.
 - Data layer modules: `record`, `schema`, `monetary`, `dataset`, `links`,
