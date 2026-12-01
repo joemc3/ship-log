@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 import { simpleGit } from 'simple-git';
 import { GitRepo, buildSshEnv, FALLBACK_AUTHOR } from '../../src/server/git.js';
 
@@ -216,11 +217,11 @@ describe('GitRepo.clone (clone-or-open)', () => {
     expect(existsSync(join(dataDir, 'boat.yaml'))).toBe(true);
   });
 
-  it('hands the SSH command to git for an ssh remote (simple-git 4 environment guard)', async () => {
-    // A real ssh:// clone runs GIT_SSH_COMMAND. The key path points at a script
-    // that records it was run and fails, so no network is touched. simple-git 4
-    // rejects GIT_SSH_COMMAND unless it is named in `allowEnvironment`; before
-    // the fix this clone was refused by the guard and the script never ran.
+  it('simple-git contract: allowEnvironment lets git run the composed SSH command', async () => {
+    // A contract test of the library option makeGit relies on (it builds its own
+    // simpleGit instance, so it does not exercise makeGit; the next test does).
+    // A real ssh:// clone runs GIT_SSH_COMMAND; the command's `ssh` is swapped
+    // for a script that records it ran and fails, so no network is touched.
     const dir = tmpDir();
     const marker = join(dir, 'ssh-ran');
     const fakeKey = join(dir, 'key');
@@ -252,6 +253,8 @@ describe('GitRepo.clone (clone-or-open)', () => {
     );
     expect(err).not.toBeNull();
     expect(err!.message).not.toMatch(/environment guard|allowEnvironment|unsafe/i);
+    // ...and positively from ssh/git: the missing key or the refused port.
+    expect(err!.message).toMatch(/ssh|Identity file|Could not read from remote|Connection refused/i);
   });
 
   it('applies a token credential (https) without a guard error and without leaking the token', async () => {
@@ -266,6 +269,9 @@ describe('GitRepo.clone (clone-or-open)', () => {
     expect(err).not.toBeNull();
     expect(err!.message).not.toMatch(/environment guard|allowEnvironment|unsafe/i);
     expect(err!.message).not.toContain(token);
+    // The whole error object, as a logger would print it, must not carry the
+    // token either (simple-git keeps the command line on GitError.task).
+    expect(inspect(err, { depth: 10 })).not.toContain(token);
   });
 });
 

@@ -184,6 +184,19 @@ same change.
   no `DATA_REPO_URL`) opens the bundled demo dir with sync disabled. `index.ts`
   wires this; config gains `dataRepoUrl`/`sshKeyPath`/`repoToken`
   (`DEFAULT_CLONE_DIR = ./var/data` when only `DATA_REPO_URL` is set).
+- **simple-git 4 guards (since 2026-12-01).** simple-git 4 refuses any `GIT_*`
+  (or `EDITOR`/`VISUAL`/`PAGER`/`SSH_ASKPASS`) variable passed through `.env()`
+  unless it is named in `allowEnvironment`, and silently drops inherited ones
+  from git's environment. `makeGit` names exactly `GIT_SSH_COMMAND` for the deploy
+  key (the documented replacement for v3's `unsafe.allowUnsafeSshCommand`; it is
+  enough only from 4.1, so `package.json` requires `^4.1.0`). Consequences: an
+  operator-set `GIT_SSL_CAINFO`, `GIT_SSH_COMMAND` etc. in the container's
+  environment is ignored without an error; never widen `allowEnvironment` or pass
+  `{ ...process.env }` to fix that (every inherited guarded variable would then
+  count as explicitly set and the guard would reject the call). A failed clone is
+  rethrown as a plain `Error` carrying only git's message, because simple-git's
+  `GitError` keeps the token-bearing clone URL on `err.task` (tested in
+  `git.test.ts`).
 - **Crew write scope:** crew may create/edit trips (`POST`/`PUT /api/trips`) and
   mark maintenance complete (`POST /api/maintenance/:id/complete`, a dedicated
   narrow op that can never touch `costEst`). Everything else (other collections,

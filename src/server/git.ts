@@ -146,7 +146,15 @@ export class GitRepo {
     await mkdir(dir, { recursive: true });
     const cloneUrl = creds.token ? withToken(url, creds.token) : url;
     const cloner = makeGit(dir, creds);
-    await cloner.clone(cloneUrl, dir);
+    try {
+      await cloner.clone(cloneUrl, dir);
+    } catch (err) {
+      // simple-git's GitError keeps the full command line, token-bearing URL
+      // included, on `err.task`. git's own message anonymizes the URL, so keep
+      // only that message: a caller that logs the whole error object (as some
+      // do elsewhere) then cannot leak the PAT.
+      throw new Error(messageOf(err));
+    }
     return GitRepo.open(dir, creds);
   }
 
@@ -337,17 +345,21 @@ function makeGit(dir: string, creds: GitCredentials): SimpleGit {
   const sshCmd = creds.sshKeyPath ? buildSshEnv(creds.sshKeyPath).GIT_SSH_COMMAND : undefined;
   if (!sshCmd) return simpleGit(dir);
   // simple-git 4 refuses any GIT_* variable set through `.env()` unless it is
-  // named in `allowEnvironment` (its "environment guard"), and the same name also
-  // satisfies its unsafe-actions check for an SSH command. Naming exactly
+  // named in `allowEnvironment` (its "environment guard"), and from 4.1 the same
+  // name also satisfies its unsafe-actions check for an SSH command (4.0 still
+  // needed `unsafe.allowUnsafeSshCommand` as well; package.json therefore
+  // requires ^4.1.0). Naming exactly
   // GIT_SSH_COMMAND is the narrow, documented replacement for v3's
   // `unsafe: { allowUnsafeSshCommand: true }` (docs/PLUGIN-UNSAFE-ACTIONS.md,
   // "Allow Environment" and the v4 migration table). Every other guarded variable
   // stays blocked, and the command is composed here from DATA_SSH_KEY_PATH only,
   // never from request data.
   //
-  // `.env(name, value)` gives the child process exactly this one variable, not
-  // the parent's environment: git is found on the default search path
-  // (/usr/bin:/bin) and ssh finds the user's home from the password database.
+  // `.env(name, value)` gives the child process only this variable (plus
+  // simple-git's own GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS, and what git adds
+  // itself), not the parent's environment: git is found on Node's default search
+  // path (/usr/bin:/bin) and ssh finds the user's home from the password
+  // database. This is the same environment simple-git 3 gave it.
   // Passing `{ ...process.env, GIT_SSH_COMMAND }` instead would make every
   // inherited GIT_*/EDITOR/PAGER variable count as explicitly set, and the guard
   // would reject the task on a machine that has one.
