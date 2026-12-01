@@ -192,6 +192,14 @@ docker inspect shiplog-demo --format '{{.Config.Image}} {{range $k, $v := .Netwo
 Do this when the crew is not using the log. The site is down from 2.7 to 2.8,
 a minute or two.
 
+> **Done 2026-12-01, 14:37 to 14:45 CST**, pinned to `sha-dc9a024`, secrets
+> inline. Down from 14:38:48 to about 14:38:57. Three differences from the
+> text, all corrected here: the checksum file's mode in 2.3, the
+> `SESSION_SECRET_FILE` mention in 2.6, and the volume warnings in 2.8. The
+> old checkout `~/ship-log` (with its override) and the image
+> `ship-log:latest` are kept for the rollback; the backups are in
+> `~/shiplog-backups/` on the box.
+
 What the untracked `docker-compose.override.yml` did, and where it goes: it
 reset the base file's `ports: 8080:8080` to nothing, and joined the external
 `pangolin` network next to the default one. The new file publishes no port
@@ -251,13 +259,18 @@ docker run --rm --user "$(id -u):$(id -g)" -v ship-log_shiplog-users:/v:ro -v ~/
   tar czf /out/shiplog-users-$(date +%F).tgz -C /v .
 docker run --rm --user "$(id -u):$(id -g)" -v ship-log_shiplog-data:/v:ro -v ~/shiplog-backups:/out alpine \
   tar czf /out/shiplog-data-$(date +%F).tgz -C /v .
+docker exec ship-log-shiplog-1 sha256sum /app/var/users.json | tee ~/shiplog-backups/users.sha256
 chmod 600 ~/shiplog-backups/*
 tar tzf ~/shiplog-backups/shiplog-users-$(date +%F).tgz
-docker exec ship-log-shiplog-1 sha256sum /app/var/users.json | tee ~/shiplog-backups/users.sha256
-ls -l ~/shiplog-backups
+tar xzOf ~/shiplog-backups/shiplog-users-$(date +%F).tgz ./users.json | sha256sum
+ls -la ~/shiplog-backups
 ```
-*You should see:* the listing includes `./users.json`; a checksum line; and
-the files owned by you with mode `-rw-------`. (If a `tar` line says
+*You should see:* a checksum line; the listing includes `./users.json` (on
+this box also `./assistant-chatlog.json` and `./.deploy_key`); the same
+checksum again from inside the tarball, which proves it readable; and all
+three files owned by you with mode `-rw-------`. (The checksum is written
+before the `chmod`, so it is covered by it; on 2026-12-01 the old order left
+`users.sha256` at 664.) (If a `tar` line says
 "Permission denied", your uid is not 1000: drop `--user ...` from both lines
 and run `sudo chown -R "$(id -u):$(id -g)" ~/shiplog-backups` before the
 `chmod`.)
@@ -266,11 +279,14 @@ and run `sudo chown -R "$(id -u):$(id -g)" ~/shiplog-backups` before the
 data repo's deploy private key (`.deploy_key`). It stays on the box, mode
 600, and that is the copy the rollback uses. A copy off the box is Joe's to
 make, to a place he chooses; an agent running this runbook does not copy it
-anywhere. (An open question for Joe as of 2026-12-01; see Decisions, item 4.)
+anywhere. (Decided 2026-12-01; see Decisions, item 4.)
 
 The two volumes carry no compose labels (they predate them). Both the old and
-the new file find them by name, so nothing needs doing; `docker compose
-config` prints no warning about them.
+the new file find them by name, so nothing needs doing. `docker compose
+config` prints nothing about them, but `docker compose up` in 2.8 warns
+twice that the volume "already exists but was not created by Docker Compose";
+that is expected and harmless (the 2.8 checksum shows it is the same
+volume).
 
 **2.4 Make the box directory and fetch the two files at the merge commit.**
 ```bash
@@ -326,8 +342,8 @@ values themselves; a key that is unset or blank is left out.)
 `image: ghcr.io/joemc3/ship-log:sha-...`, `external: true`,
 `TRUST_PROXY: "1"`, `COOKIE_SECURE: "true"`, `DATA_DIR: /app/data`, the two
 volume names `ship-log_shiplog-users` and `ship-log_shiplog-data` (the same
-volumes as today), no `published:` line; then the key names `SESSION_SECRET`
-(and `SESSION_SECRET_FILE`), `DATA_SSH_KEY_PATH`, and `ASSISTANT_API_KEY` if
+volumes as today), no `published:` line; then the key names `SESSION_SECRET`,
+`DATA_SSH_KEY_PATH`, and `ASSISTANT_API_KEY` if
 the Purser is on (a missing `SESSION_SECRET` here means the container would
 not boot: stop and fix `.env`); then a `Pulled` line, as in 1.5.
 
@@ -346,7 +362,8 @@ sleep 60
 docker ps --filter name=ship-log-shiplog-1 --format '{{.Names}}  {{.Image}}  {{.Status}}'
 docker compose logs --tail 20 shiplog
 ```
-*You should see:* `ship-log-shiplog-1  ghcr.io/joemc3/ship-log:sha-...  Up ...
+*You should see:* the two volume warnings from 2.3 (expected), then
+`ship-log-shiplog-1  ghcr.io/joemc3/ship-log:sha-...  Up ...
 (healthy)`, and in the log `Sync scheduler running (pull every 300s).` and
 `Ship's Log server listening on :8080` with no `READ-ONLY`. You should **not**
 see `Bootstrapped owner` or `No owner configured`: either means the app found
@@ -437,8 +454,7 @@ build."). The steps above already follow them.
    merge build (step 2.5). It moves only when someone changes `SHIPLOG_TAG` on
    purpose ("Updating a box" above). The demo may follow `main`.
 
-Open as of 2026-12-01:
-
-4. **The off-box copy of the live users backup.** It contains the password
-   hashes and the deploy private key (step 2.3). Whether it is copied off the
-   box, and where to, is Joe's call. Until he says, it stays on the box only.
+4. **The live users backup stays on the box** (decided by the hub,
+   2026-12-01). It contains the password hashes and the deploy private key
+   (step 2.3), so no agent copies it anywhere. Whether an off-box copy is ever
+   made, and where, is still Joe's question.
