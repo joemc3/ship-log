@@ -60,7 +60,7 @@ https://github.com/joemc3?tab=packages and click **ship-log**.
 *You should see:* the package page, linked to `joemc3/ship-log`, with the tags
 from 0.1, and a visibility marker (**Private** or **Public**).
 
-**0.3 Make it public (recommended; see the decision at the end).** On the
+**0.3 Make it public (decided 2026-12-01; see Decisions at the end).** On the
 package page: **Package settings** (gear icon) → at the bottom, **Danger
 Zone** → **Change visibility** → choose **Public** → type `ship-log` to
 confirm → **I understand the consequences, change package visibility**.
@@ -76,11 +76,9 @@ docker pull ghcr.io/joemc3/ship-log:main
 *You should see:* `Status: Downloaded newer image for ghcr.io/joemc3/ship-log:main`.
 This is the first proof that a box can pull without a login.
 
-> **If you keep the package private instead**, each box needs a login before
-> it can pull: a personal access token (classic) with only `read:packages`,
-> entered once with `docker login ghcr.io -u joemc3` on the box (Docker keeps
-> it in `~/.docker/config.json`). That is a long-lived secret on each box;
-> making the package public avoids it.
+Because the package is public, neither box needs a registry login or a
+token: no `docker login` appears anywhere below. If 0.4 fails with
+`unauthorized` or `denied`, the package is still private: go back to 0.3.
 
 ---
 
@@ -256,9 +254,12 @@ ls -a
 *You should see:* `.  ..  compose.yml  env.example  secrets`.
 
 **2.5 Build the new `.env` from the old one.** The old `.env` already holds
-the secrets and the Purser settings; keep it as it is and add the box
-settings. (Moving the inline secrets into `secrets/` files is a later,
-separate change; see the decisions at the end.)
+the secrets and the Purser settings. They stay inline in `.env`, unchanged
+(decided 2026-12-01): copy the file as it is and add the box settings. Do not
+move `SESSION_SECRET` or the Purser key into `secrets/`, and do not set the
+`*_FILE` forms for them. The live box pins one build (decided 2026-12-01):
+`SHIPLOG_TAG` is the `sha-` tag of the merge build from step 0.1, never
+`main` or `latest`.
 ```bash
 cp ~/ship-log/.env .env && chmod 600 .env
 cat >> .env <<'EOF'
@@ -267,7 +268,7 @@ cat >> .env <<'EOF'
 COMPOSE_PROJECT_NAME=ship-log
 SHIPLOG_CONTAINER_NAME=ship-log-shiplog-1
 SHIPLOG_IMAGE=ghcr.io/joemc3/ship-log
-SHIPLOG_TAG=sha-<7 chars from step 0.1>
+SHIPLOG_TAG=sha-<7 chars from step 0.1>    # pinned; never main or latest
 SHIPLOG_PULL_POLICY=missing
 EDGE_NETWORK=pangolin
 EDGE_EXTERNAL=true
@@ -393,15 +394,17 @@ stack coming up, and that kernel. At a quiet time, `sudo reboot` the demo box
 and check https://ship-log.2524.cloud answers within a few minutes without
 anyone starting anything.
 
-## Decisions for Joe
+## Decisions (Joe, 2026-12-01)
 
-1. **Package visibility.** Public (recommended: the repo is public, the image
-   carries no secret or boat data, and no box needs a registry login), or
-   private with a `read:packages` token on each box. Public cannot be undone.
-2. **The live box's secrets.** Keep them inline in `.env` as today
-   (recommended for the cutover: nothing about the secrets changes), or move
-   `SESSION_SECRET` and the Purser key into `secrets/` files afterwards as a
-   separate change. Changing `SESSION_SECRET` signs everyone out; moving it
-   unchanged does not.
-3. **The live box's image tag.** Pin a `sha-` tag and move it on purpose
-   (recommended), or follow `main`.
+Decided by Joe on 2026-12-01 ("Public image vis. inline secrets and pin
+build."). The steps above already follow them.
+
+1. **Package visibility: public.** The repo is public and the image carries no
+   secret or boat data, so no box needs a registry login or token (step 0.3).
+   Public cannot be undone.
+2. **The live box's secrets: stay inline in `.env`** at the cutover, exactly as
+   today (step 2.5). Nothing about the secrets changes, so nobody is signed
+   out. Moving them into `secrets/` files would be a separate change later.
+3. **The live box's image tag: pinned to one build**, the `sha-` tag of the
+   merge build (step 2.5). It moves only when someone changes `SHIPLOG_TAG` on
+   purpose ("Updating a box" above). The demo may follow `main`.
