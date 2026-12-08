@@ -89,8 +89,10 @@ The demo has no volumes and no secrets, so it goes first.
 > **Done 2026-12-01, 14:28 to 14:31 CST**, every step matching. The site was
 > down from about 14:29:00 to 14:29:15. The demo now runs
 > `ghcr.io/joemc3/ship-log:main` from `~/shiplog-demo`; the old checkout
-> `~/ship-log` (at `ad505d8`) and the image `ship-log:latest` are kept for the
-> rollback.
+> `~/ship-log` (at `ad505d8`) and the image `ship-log:latest` were kept for the
+> rollback until a quiet week had passed. Both are gone now: the image by
+> 2026-12-08, and the checkout was removed on 2026-12-08. The rollback below
+> is now a previous image tag, not the old stack.
 
 **1.1 Look at it as it is now.**
 ```bash
@@ -175,15 +177,19 @@ browser and click through Trips and Maintenance.
 **1.9 Leave the old checkout alone for now.** Do not `git pull` in
 `~/ship-log`: the old compose files are gone from `main`, and the rollback
 below needs them. Remove `~/ship-log` after a week or so of the new demo
-running.
+running. (Done on the demo box 2026-12-08.)
 
-**Rollback (demo).**
+**Rollback (demo).** The old checkout and its image are gone (removed
+2026-12-08, after a quiet week), so there is no going back to the
+build-on-the-box stack. To go back to an earlier build, set `SHIPLOG_TAG` in
+`~/shiplog-demo/.env` to that build's `sha-` tag and run the "Updating a box"
+line (under "After the cutover"):
 ```bash
-cd ~/shiplog-demo && docker compose down
-cd ~/ship-log && docker compose -f docker-compose.demo.yml up -d --no-build
+cd ~/shiplog-demo && docker compose pull --policy always && docker compose up -d
 docker inspect shiplog-demo --format '{{.Config.Image}} {{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'
 ```
-*You should see:* `ship-log:latest pangolin`, and the demo site answering.
+*You should see:* `ghcr.io/joemc3/ship-log:sha-<that tag> pangolin shiplog-demo_default`
+(in any order), and the demo site answering.
 
 ---
 
@@ -197,8 +203,9 @@ a minute or two.
 > text, all corrected here: the checksum file's mode in 2.3, the
 > `SESSION_SECRET_FILE` mention in 2.6, and the volume warnings in 2.8. The
 > old checkout `~/ship-log` (with its override) and the image
-> `ship-log:latest` are kept for the rollback; the backups are in
-> `~/shiplog-backups/` on the box.
+> `ship-log:latest` were kept for the rollback until a quiet week had passed,
+> and were removed on 2026-12-08; the rollback below is now a previous image
+> tag. The backups are in `~/shiplog-backups/` on the box.
 
 What the untracked `docker-compose.override.yml` did, and where it goes: it
 reset the base file's `ports: 8080:8080` to nothing, and joined the external
@@ -395,27 +402,30 @@ docker compose logs --since 10m shiplog | grep -i -E 'sync|pull|push|error' | ta
 
 **2.11 Leave the old checkout alone for a week**, then remove `~/ship-log`
 (it holds the old `.env` with secrets; delete it, do not leave it lying
-around). Keep `~/shiplog-backups`.
+around). Keep `~/shiplog-backups`. (Done 2026-12-08, with the image
+`ship-log:latest`. Anything else on the box that pointed into `~/ship-log`
+has to be moved first; on the live box the on-box data clone `~/valkyrie-log`
+pushed with `~/ship-log/deploy_key`, and now uses
+`~/.ssh/valkyrie-log_deploy_key`.)
 
-**Rollback (live).** The volumes were never touched, so the old stack picks
-them straight back up. Its image, `ship-log:latest`, is still on the box, so
-nothing is rebuilt or downloaded while the site is down.
+**Rollback (live).** The old checkout and its image are gone (removed
+2026-12-08, after a quiet week), so there is no going back to the
+build-on-the-box stack. To go back to an earlier build, set `SHIPLOG_TAG` in
+`~/shiplog/.env` to that build's `sha-` tag. Only if the users store was damaged
+(2.8 showed an empty store or a different checksum), first stop the app and
+restore it:
 ```bash
 cd ~/shiplog && docker compose down
-```
-Only if the users store was damaged (2.8 showed an empty store or a different
-checksum), restore it now, before starting the old stack:
-```bash
 docker run --rm -v ship-log_shiplog-users:/v -v ~/shiplog-backups:/in alpine \
   sh -c 'rm -rf /v/* && tar xzf /in/shiplog-users-<date>.tgz -C /v && chown -R 1000:1000 /v'
 ```
-Then start the old stack and check it is back on the tunnel network:
+Then start it on that tag and check it is on the tunnel network:
 ```bash
-cd ~/ship-log && docker compose up -d --no-build
+cd ~/shiplog && docker compose pull --policy always && docker compose up -d
 docker inspect ship-log-shiplog-1 --format '{{.Config.Image}} {{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'
 ```
-*You should see:* `ship-log:latest pangolin ship-log_default` (in any order),
-and https://valkyrie.2524.info answering.
+*You should see:* `ghcr.io/joemc3/ship-log:sha-<that tag> pangolin ship-log_default`
+(in any order), and https://valkyrie.2524.info answering.
 
 ---
 
