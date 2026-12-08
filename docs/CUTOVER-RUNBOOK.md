@@ -89,8 +89,10 @@ The demo has no volumes and no secrets, so it goes first.
 > **Done 2026-12-01, 14:28 to 14:31 CST**, every step matching. The site was
 > down from about 14:29:00 to 14:29:15. The demo now runs
 > `ghcr.io/joemc3/ship-log:main` from `~/shiplog-demo`; the old checkout
-> `~/ship-log` (at `ad505d8`) and the image `ship-log:latest` are kept for the
-> rollback.
+> `~/ship-log` (at `ad505d8`) and the image `ship-log:latest` were kept for the
+> rollback until a quiet week had passed. Both are gone now: the image by
+> 2026-12-08, and the checkout was removed on 2026-12-08. The rollback below
+> is now a previous image tag, not the old stack.
 
 **1.1 Look at it as it is now.**
 ```bash
@@ -175,15 +177,19 @@ browser and click through Trips and Maintenance.
 **1.9 Leave the old checkout alone for now.** Do not `git pull` in
 `~/ship-log`: the old compose files are gone from `main`, and the rollback
 below needs them. Remove `~/ship-log` after a week or so of the new demo
-running.
+running. (Done on the demo box 2026-12-08.)
 
-**Rollback (demo).**
+**Rollback (demo).** The old checkout and its image are gone (removed
+2026-12-08, after a quiet week), so there is no going back to the
+build-on-the-box stack. To go back to an earlier build, set `SHIPLOG_TAG` in
+`~/shiplog-demo/.env` to that build's `sha-` tag and run the "Updating a box"
+line (under "After the cutover"):
 ```bash
-cd ~/shiplog-demo && docker compose down
-cd ~/ship-log && docker compose -f docker-compose.demo.yml up -d --no-build
+cd ~/shiplog-demo && docker compose pull --policy always && docker compose up -d
 docker inspect shiplog-demo --format '{{.Config.Image}} {{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'
 ```
-*You should see:* `ship-log:latest pangolin`, and the demo site answering.
+*You should see:* `ghcr.io/joemc3/ship-log:sha-<that tag> pangolin shiplog-demo_default`
+(in any order), and the demo site answering.
 
 ---
 
