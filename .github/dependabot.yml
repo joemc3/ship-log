@@ -14,7 +14,7 @@ updates:
       actions:
         patterns: ["*"]
 
-  # Majors (node:20 -> node:24) are left out: they must move together with
+  # Majors (node:26 -> node:27) are left out: they must move together with
   # ci.yml's node-version and be tested, so they are a deliberate change.
   - package-ecosystem: docker
     directory: /

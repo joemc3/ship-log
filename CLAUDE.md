@@ -37,7 +37,7 @@ of finishing any change, before claiming it done.
 
 ## Stack & layout
 
-- TypeScript, ESM, Node 20+. Test with Vitest (`npm test`). `npm test` runs two
+- TypeScript, ESM, Node 26. Test with Vitest (`npm test`). `npm test` runs two
   Vitest projects: `server` (data + server suites, node env) and `ui` (the SPA
   suite, jsdom env). `npm run typecheck` checks BOTH the server (`tsconfig.json`,
   which excludes `src/ui`) and the UI (`tsconfig.ui.json`).
@@ -520,8 +520,9 @@ same change.
   `src/data/schema.ts`) and exposed as `Dataset.conditions` (optional, `null`
   when absent). Two modes: `source: api` (server fetches live data) and
   `source: agent` (a Cowork/Hermes agent fills the file on a cron).
-- **`GET /api/conditions`** — all-access (no auth required in demo; `requireAuth`
-  in non-demo, but NOT owner-only). In `api` mode the server fetches live weather
+- **`GET /api/conditions`** — public, in demo and non-demo alike: no login, no
+  `requireAuth` (guest-visible on purpose, the same posture as
+  `GET /api/welcome`). In `api` mode the server fetches live weather
   from Open-Meteo and tides from NOAA CO-OPS via `src/server/conditions/` (a TTL
   cache avoids hammering the upstreams on every page load); in `agent` mode it
   serves the file contents directly. `CONDITIONS_FETCH=false` disables all
@@ -592,8 +593,8 @@ same change.
 - **The runtime layout under `/app` is load-bearing:** the entry resolves the
   repo root as `../..` from `src/server`, so `demo/` and `dist/ui` MUST sit at
   `/app/demo` and `/app/dist/ui`. Preserve that if you change the image layout.
-- **Multi-stage Dockerfile:** stage 1 (`node:20-bookworm`) `npm ci` + `npm run
-  build:ui`; stage 2 (`node:20-bookworm-slim`) ships **prod deps only** plus a
+- **Multi-stage Dockerfile:** stage 1 (`node:26-bookworm`) `npm ci` + `npm run
+  build:ui`; stage 2 (`node:26-bookworm-slim`) ships **prod deps only** plus a
   **globally-installed pinned `tsx`** (the server runs TS directly — there is no
   server compile; a local `--no-save` tsx install is pruned under
   `NODE_ENV=production`, so it is `npm install -g tsx@<pin>`). The runtime image
