@@ -9,7 +9,7 @@
 # then SHIPLOG_TAG=local and SHIPLOG_PULL_POLICY=never in the box's .env.
 #
 #   stage 1 (builder): full `npm ci`, build the SPA (npm run build:ui → dist/ui).
-#   stage 2 (runtime):  slim node:20, prod deps only + the `tsx` loader, the
+#   stage 2 (runtime):  slim node:26, prod deps only + the `tsx` loader, the
 #                       server source, the built SPA, and the bundled demo dataset.
 #
 # The server is run directly from TypeScript by `tsx` (there is no separate server
@@ -32,7 +32,7 @@
 # ----------------------------------------------------------------------------
 # The SPA bundle is the same on every CPU, so this stage runs on the build
 # machine's own platform (no QEMU) and its output is copied into each runtime.
-FROM --platform=$BUILDPLATFORM node:20-bookworm AS builder
+FROM --platform=$BUILDPLATFORM node:26-bookworm AS builder
 WORKDIR /app
 
 # Install all deps (incl. dev: vite, react, typescript) against the lockfile.
@@ -52,7 +52,7 @@ RUN npm run build:ui
 # ----------------------------------------------------------------------------
 # Stage 2 — runtime: slim image with prod deps + tsx, the server, the SPA, demo.
 # ----------------------------------------------------------------------------
-FROM node:20-bookworm-slim AS runtime
+FROM node:26-bookworm-slim AS runtime
 ENV NODE_ENV=production
 # Links the published package to its repository on ghcr.io (the Actions build
 # also sets it through docker/metadata-action; this covers local builds).

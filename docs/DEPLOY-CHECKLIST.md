@@ -54,7 +54,7 @@ finish entries. That's the whole model.
 ## What you'll need
 
 - A machine to run the app on (your laptop to start, or a server/VPS). It needs
-  **Docker with Compose v2** (recommended) or **Node 20+**. The box needs to reach
+  **Docker with Compose v2** (recommended) or **Node 26**. The box needs to reach
   `ghcr.io` to pull the image. It does not build anything and needs no copy of the
   app's code.
 - A **GitHub account** for the private data repo (`gh` CLI or the web UI).
